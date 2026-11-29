@@ -151,9 +151,29 @@ test("buyout todo clicks open the competition application list in the existing s
  runInNewContext(workspace.slice(start,end),{document:{addEventListener:(_event,fn)=>{click=fn},getElementById:()=>frame},window:{openSchoolAdminWorkspace:async group=>calls.push(group)},encodeURIComponent,toast:message=>{throw Error(message)}});
  await click({preventDefault(){},target:{closest:()=>({dataset:{adminTodo:"competitionPayment"},hasAttribute:()=>false})}});assert.deepEqual(calls,["uniformAdmin"]);assert.match(frame.src,/uniform-event-admin.html\?embedded=school.*task=competition/);
 });
-test("uniform todos become visible while attendance is still loading instead of hiding behind that request",async()=>{
- let attendanceResolve;const attendance=new Promise(resolve=>{attendanceResolve=resolve}),scope={state:{me:{role:"admin",capabilities:{}}},summary:{key:"",loading:false,loadedAt:0},taskScopeKey:()=>"school-a",taipeiClock:()=>({date:"2026-11-22"}),organize(){},api:async path=>path.includes("daily-followup")?attendance:{items:[{kind:"competitionUniform",status:"APPROVED"}]}},start=workspace.indexOf(" async function loadTasks("),end=workspace.indexOf(" window.refreshSchoolAdminTodos",start);
- const load=runInNewContext(workspace.slice(start,end)+";loadTasks",scope),pending=load();await new Promise(resolve=>setImmediate(resolve));assert.equal(scope.summary.loading,true);assert.equal(scope.summary.uniform.length,1);attendanceResolve({date:"2026-11-22",items:[]});await pending;assert.equal(scope.summary.loading,false);assert.equal(scope.summary.error,false);
+test("uniform todos load independently of attendance and the LINE quota check",async()=>{
+ let attendanceResolve,quotaResolve;
+ const attendance=new Promise(resolve=>{attendanceResolve=resolve});
+ const quota=new Promise(resolve=>{quotaResolve=resolve});
+ const scope={
+  state:{me:{role:"admin",capabilities:{}}},summary:{key:"",loading:false,loadedAt:0},
+  taskScopeKey:()=>"school-a",taipeiClock:()=>({date:"2026-11-22"}),organize(){},
+  api:async path=>{
+   if(path.includes("daily-followup"))return attendance;
+   if(path==="/api/line/push-quota")return quota;
+   return {items:[{kind:"competitionUniform",status:"APPROVED"}]};
+  }
+ };
+ const start=workspace.indexOf(" let linePushQuota="),end=workspace.indexOf(" window.refreshSchoolAdminTodos",start);
+ const load=runInNewContext(workspace.slice(start,end)+";loadTasks",scope),pending=load();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(scope.summary.loading,true);
+ assert.equal(scope.summary.uniform.length,1);
+ attendanceResolve({date:"2026-11-22",items:[]});
+ await pending;
+ assert.equal(scope.summary.loading,false);
+ assert.equal(scope.summary.error,false);
+ quotaResolve({status:"available"});
 });
 test("staff notice replay is visible only on an active parent application, with an explicit action and a scoped result",async()=>{
  const nodes={requests:{innerHTML:"",addEventListener:(_event,fn)=>{nodes.click=fn}},status:{textContent:""}},row={id:"order-one",etag:"v1",kind:"competitionUniform",parentEmail:"parent@example.test",status:"APPROVED",acquisition:"PURCHASE",paymentStatus:"AWAITING_TRANSFER",amount:2625},calls=[],scope={el:id=>nodes[id],esc:String,cachedStock:[],issueErrors:new Map(),requestUpdateFeedback:new Map(),hasFinanceAccess:false,financeWorkspace:false,window:{},visibleModuleRequests:[row],pendingRequestIds:new Set(),confirm:()=>true,renderModuleRequests(){},showRequestUpdateFeedback:(_row,text)=>calls.push(text),api:async(path,options)=>{calls.push({path,body:JSON.parse(options.body)});return {staffLineStatus:"sent"}}};
