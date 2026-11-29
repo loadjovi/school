@@ -243,6 +243,9 @@
 .aw-home [data-admin-guide-skip]{min-height:44px;font-size:14px}
 .aw-todo-heading{min-width:0}
 .aw-todo-heading>small{display:block;margin-top:4px;font-size:14px;line-height:1.5;color:var(--aw-muted)}
+.aw-line-quota-warning{margin:0 0 14px;padding:12px 14px;border:1px solid #e6b9ae;border-radius:10px;background:#fff4f0;color:#792f20;font-size:15px;line-height:1.55}
+.aw-line-quota-warning p{margin:4px 0 6px}
+.aw-line-quota-warning a{color:inherit;font-weight:600;text-decoration:underline}
 .aw-todos{padding:18px;border-color:#d5e3db}
 .aw-todos [data-admin-todo-reload]{min-height:44px;padding:8px 12px;font-size:14px}
 .aw-todos .aw-todo{min-height:58px;padding:13px 14px;border-color:#dce5df;background:#f7faf8;font-size:16px;line-height:1.5}

@@ -45,12 +45,28 @@
  }
  const taskScopeKey=()=>scopeKey()+'|'+taipeiClock().date;
  let summary={key:'',loading:false,loadedAt:0,uniform:null,family:null,attendance:null,error:false};
+ let linePushQuota={key:'',value:null,pending:false};
  function guideDismissed(){try{return localStorage.getItem(guideKey())==='done'}catch{return false}}
+ async function loadLinePushQuota(key){
+  if(linePushQuota.key===key&&linePushQuota.pending)return;
+  const check={key,value:linePushQuota.key===key?linePushQuota.value:null,pending:true};
+  linePushQuota=check;
+  try{check.value=await api('/api/line/push-quota')}
+  catch{check.value={status:'unavailable'}}
+  finally{check.pending=false}
+  if(linePushQuota===check&&state.me?.role==='admin'&&taskScopeKey()===key)organize();
+ }
+ function linePushQuotaHtml(quota){
+  if(quota?.status!=='exhausted'||!Number.isSafeInteger(quota.usage)||!Number.isSafeInteger(quota.limit)||quota.limit<0||quota.usage<quota.limit)return '';
+  const used=quota.usage.toLocaleString('zh-TW'),limit=quota.limit.toLocaleString('zh-TW');
+  return `<div class="aw-line-quota-warning"><strong>LINE 推播額度已達上限</strong><p>本月 LINE 回報用量 ${used}／${limit} 則。若本月需要繼續推播，請到帳務專區查看付費方案或調整訊息上限。</p><a href="https://manager.line.biz/" target="_blank" rel="noopener noreferrer">開啟 LINE 官方帳號管理後台</a></div>`;
+ }
  async function loadTasks(force=false){
   if(state.me?.role!=='admin'||summary.loading)return;
   const key=taskScopeKey(),date=taipeiClock().date;
   if(!force&&summary.key===key&&Date.now()-summary.loadedAt<60000)return;
   summary={key,loading:true,loadedAt:0,uniform:null,family:null,attendance:null,error:false};organize();
+  void loadLinePushQuota(key);
   const sources=[
    ['uniform',api('/api/uniform-events/requests')],
    ...(state.me?.capabilities?.financeVerifier===true?[['family',api('/api/uniform-events/family-registration')]]:[]),
@@ -404,7 +420,7 @@
    root=document.createElement('section');root.id='schoolAdminWorkspace';root.className='admin-workspace-header';
    root.innerHTML=`<div class="aw-heading"><div><small>學校後台</small><h1></h1><p></p></div><button type="button" class="aw-workspace-back" data-workspace-group="home" hidden>返回工作首頁</button></div>
    <div class="aw-home"><section class="aw-home-section" aria-labelledby="awDailyTitle"><h2 id="awDailyTitle">常用工作</h2><div class="aw-shortcuts aw-primary-jobs">${homeJobs(true)}</div></section><section class="aw-home-section" aria-labelledby="awManagementTitle"><h2 id="awManagementTitle">查詢與管理</h2><div class="aw-shortcuts aw-management-jobs">${homeJobs(false)}</div></section><details class="aw-onboarding"><summary>第一次使用？查看操作引導</summary><p>選一項工作，跟著提示操作。</p><div class="aw-guide-choices">${Object.entries(guideTasks).map(([key,[label]])=>`<button type="button" data-admin-guide="${key}">${label}</button>`).join('')}</div><button type="button" data-admin-guide-skip>收合說明</button></details></div>
-   <section class="aw-todos" aria-label="目前待辦"><div class="section-title"><div class="aw-todo-heading"><h2>待辦事項</h2><small>點選一項即可處理</small></div><button type="button" data-admin-todo-reload>更新</button></div><div data-todo-body></div></section>
+   <section class="aw-todos" aria-label="目前待辦"><div class="section-title"><div class="aw-todo-heading"><h2>待辦事項</h2><small>點選一項即可處理</small></div><button type="button" data-admin-todo-reload>更新</button></div><div data-line-push-quota role="status"></div><div data-todo-body></div></section>
    <section class="card aw-settings-tools" data-admin-group="settings" hidden><h2>使用協助</h2><div class="aw-choice-list"><button type="button" data-workspace-action="help">使用說明 ›</button><button type="button" data-admin-guide-reopen>重新查看入門引導 ›</button></div></section>
    <section class="aw-courses aw-course-task-picker" aria-labelledby="awCourseTaskTitle"><span class="aw-attendance-kicker">課務工作入口</span><h2 id="awCourseTaskTitle">今天要處理哪一項？</h2><p>選擇工作後，只會顯示需要操作的內容。</p><div class="aw-course-boundary"><b>這裡只管理課程與訓練</b><span>演出日期、比賽當天、快閃、校際交流與聯演，請到「團服與活動 → 活動設定」。</span></div><div class="aw-course-task-grid"><button type="button" data-course-work="fixed"><span class="aw-course-task-icon">📅</span><span><b>固定課表</b><small>匯入、預覽與正式啟用</small></span><span aria-hidden="true">›</span></button><button type="button" data-course-work="exceptions"><span class="aw-course-task-icon">🛑</span><span><b>停課／復課</b><small>選課程與日期，保留異動紀錄</small></span><span aria-hidden="true">›</span></button><button type="button" data-course-work="merge"><span class="aw-course-task-icon">🎼</span><span><b>單日分部併班</b><small>老師請假時安排接課分部</small></span><span aria-hidden="true">›</span></button><button type="button" data-course-work="addEvent"><span class="aw-course-task-icon">➕</span><span><b>新增訓練課程</b><small>比賽加練、寒訓、暑訓（可多天）</small></span><span aria-hidden="true">›</span></button><button type="button" data-course-work="manageEvents"><span class="aw-course-task-icon">🗓️</span><span><b>管理訓練行事曆</b><small>點名、取消／恢復與老師工時</small></span><span aria-hidden="true">›</span></button></div></section>
    ${Object.entries(workspaceServices).map(([service,config])=>`<section class="aw-service" data-workspace-service="${service}" hidden><p class="notice" data-service-loading="${service}" role="status" hidden>正在讀取${config.title}…</p><iframe id="${config.frameId}" title="${config.title}" src="about:blank" loading="lazy" scrolling="no"></iframe></section>`).join('')}
@@ -436,6 +452,9 @@
   for(const service of main.querySelectorAll('[data-admin-service]'))if(service.parentElement!==serviceHost)serviceHost.append(service);
   for(const [selector,visible] of [['.aw-todos',group==='home'],['.aw-courses',group==='courses'],['.aw-uniform',group==='uniformAdmin'],['.aw-learning-workspace',group==='grades'],['.aw-private-lookup',group==='privateLookup']])root.querySelector(selector).hidden=!visible;
   for(const [service,config] of Object.entries(workspaceServices))root.querySelector('[data-workspace-service="'+service+'"]').hidden=group!==config.group||!schoolServiceAllowed(service);
+  const quotaHost=root.querySelector('[data-line-push-quota]');
+  const quotaMarkup=linePushQuota.key===taskScopeKey()?linePushQuotaHtml(linePushQuota.value):'';
+  if(quotaHost.innerHTML!==quotaMarkup)quotaHost.innerHTML=quotaMarkup;
   const todos=todoHtml(),body=root.querySelector('[data-todo-body]');if(body.innerHTML!==todos)body.innerHTML=todos;
   if(group==='home'&&!summary.loading&&(summary.key!==taskScopeKey()||!summary.loadedAt))setTimeout(()=>loadTasks(),0);
   for(const card of main.querySelectorAll('.desktop-content > .card'))if(card.querySelector('h2')?.textContent.includes('待審核')||card.textContent.includes('目前沒有待審核'))root.querySelector('.aw-account-pending').append(card);
