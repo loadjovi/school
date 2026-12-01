@@ -207,6 +207,75 @@
   if(!response.ok)throw Object.assign(Error(data.error||'LINE 通知中心暫時無法使用'),{status:response.status});
   return data;
  };
+ function uniformWorkspaceUrl(parameters={}){
+  const query=new URLSearchParams({embedded:'school',workspaceService:'uniform',workspaceSchool:state.me?.schoolId||'',v:'20261201-shell-auth'});
+  for(const [key,value] of Object.entries(parameters))if(!['embedded','workspaceService','workspaceSchool','v'].includes(key))query.set(key,String(value));
+  return '/uniform-event-admin.html?'+query;
+ }
+ function uniformWorkspaceRequestAllowed(url,method){
+  const plain={
+   '/api/me':['GET'],'/api/students':['GET'],'/api/student-master':['GET'],'/api/student-parent-links':['GET'],
+   '/api/uniform-events/config':['GET','POST','DELETE'],'/api/uniform-events/requests':['GET','PATCH'],
+   '/api/uniform-events/receiving':['GET','POST'],'/api/uniform-events/inventory':['GET','POST'],
+   '/api/uniform-events/available-stock':['POST'],'/api/uniform-events/fulfillment':['POST'],
+   '/api/uniform-events/competition-direct-issue':['POST'],'/api/uniform-events/competition-master':['GET','POST'],
+   '/api/uniform-events/competition-returns':['GET','POST'],'/api/uniform-events/tshirt-historical-size':['GET','PATCH'],
+   '/api/uniform-events/tshirt-purchase-orders':['GET','POST']
+  };
+  const accountAvailability=url.pathname==='/api/uniform-events/uniform-payment-account'&&method==='GET'&&
+   url.searchParams.getAll('view').length===1&&url.searchParams.get('view')==='availability'&&url.searchParams.getAll('kind').length===1&&/^(regularUniform|competitionUniform)$/.test(url.searchParams.get('kind')||'')&&[...url.searchParams].length===2;
+  const methods=plain[url.pathname];
+  if(!methods?.includes(method)){
+   if(url.pathname==='/api/uniform-events/family-registration'){
+    if(method!=='GET')return false;
+   }else if(url.pathname==='/api/uniform-events/parent-loans'){
+    if(!['GET','POST'].includes(method))return false;
+   }else if(!accountAvailability)return false;
+  }
+  const entries=[...url.searchParams.entries()];
+  if(!entries.length)return true;
+  if(method!=='GET')return false;
+  if(url.pathname==='/api/uniform-events/parent-loans')return entries.length===1&&url.searchParams.getAll('view').length===1&&url.searchParams.get('view')==='procurement';
+  if(accountAvailability)return true;
+  return false;
+ }
+ // The top-level shell owns the credential. The embedded operations page only
+ // asks for an allowlisted request and never receives or stores the token.
+ window.schoolUniformWorkspaceRequest=async function(frameWindow,path,options={}){
+  const frame=document.getElementById('awUniformFrame'),me=state.me,school=me?.schoolId,token=state.token,scope=scopeKey();
+  const identity=[me?.identityId||me?.email||'',me?.role||'',school||'',me?.authProvider||'',me?.activeContextKey||''].join('|');
+  const matches=()=>frame&&document.getElementById('awUniformFrame')===frame&&frame.contentWindow===frameWindow&&frame.dataset.workspaceScope===scope&&
+   scopeKey()===scope&&state.me===me&&state.token===token&&[state.me?.identityId||state.me?.email||'',state.me?.role||'',state.me?.schoolId||'',state.me?.authProvider||'',state.me?.activeContextKey||''].join('|')===identity&&
+   (sessionStorage.getItem('google_id_token')||'')===token&&sessionStorage.getItem('school_context_id')===school&&sessionStorage.getItem('role_context')==='schoolAdmin';
+  const deny=(status,message='無法驗證本校團服與活動管理頁')=>{throw Object.assign(Error(message),{status})};
+  if(!matches()||me?.role!=='admin'||!/^[a-z0-9-]{2,60}$/.test(school||''))return deny(403);
+  if(!token){frame.src='about:blank';logout(false);renderLogin('登入已失效，請重新登入');return deny(401,'登入已失效，請重新登入')}
+  let frameUrl,url;
+  try{frameUrl=new URL(frameWindow.location.href);url=new URL(path,location.origin)}catch{return deny(403)}
+  if(frameUrl.origin!==location.origin||frameUrl.pathname!=='/uniform-event-admin.html'||frameUrl.searchParams.getAll('embedded').length!==1||frameUrl.searchParams.get('embedded')!=='school'||
+   frameUrl.searchParams.getAll('workspaceService').length!==1||frameUrl.searchParams.get('workspaceService')!=='uniform'||frameUrl.searchParams.getAll('workspaceSchool').length!==1||frameUrl.searchParams.get('workspaceSchool')!==school)return deny(403);
+  if(typeof path!=='string'||path!==url.pathname+url.search||url.origin!==location.origin||url.hash)return deny(403);
+  const method=String(options.method||'GET').toUpperCase();
+  if(!uniformWorkspaceRequestAllowed(url,method))return deny(403);
+  if(method==='GET'&&options.body!==undefined)return deny(403);
+  if(method!=='GET'){
+   if(typeof options.body!=='string'||options.body.length>1000000)return deny(403);
+   try{const body=JSON.parse(options.body);if(body===null||typeof body!=='object')return deny(403)}catch{return deny(403)}
+  }
+  const headers={'Content-Type':'application/json','X-Google-ID-Token':token,'X-School-Id':school,'X-Role-Context':'schoolAdmin'};
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),90000);let response;
+  try{response=await fetch(url.pathname+url.search,{method,headers,credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal,...(options.body===undefined?{}:{body:options.body})})}
+  finally{clearTimeout(timeout)}
+  const data=await response.json().catch(()=>({}));
+  let currentFrameUrl;try{currentFrameUrl=new URL(frameWindow.location.href)}catch{return deny(403)}
+  if(!matches()||currentFrameUrl.href!==frameUrl.href)return deny(403,'登入範圍已變更；若剛才送出資料，請重新讀取紀錄確認結果');
+  if(response.status===401){
+   frame.src='about:blank';logout(false);renderLogin('登入已失效，請重新登入');
+   return deny(401,'登入已失效，請重新登入');
+  }
+  if(!response.ok)return deny(response.status,data.error||'團服與活動資料暫時無法使用');
+  return data;
+ };
  function serviceEntryUrl(service,href){
   const config=workspaceServices[service];if(!config||!schoolServiceAllowed(service))return null;
   const url=new URL(config.path,location.origin),query=new URLSearchParams({embedded:'school',workspaceService:service,workspaceSchool:state.me.schoolId,v:'20261128-admin-line-browser'});
@@ -284,7 +353,7 @@
   if(state.me?.role!=='admin')return;
   await window.openSchoolAdminWorkspace('uniformAdmin');
   const frame=document.getElementById('awUniformFrame');
-  if(frame)frame.src='/uniform-event-admin.html?embedded=school&v=20261122-activity-date-bounds&task=activity';
+  if(frame)frame.src=uniformWorkspaceUrl({task:'activity'});
  };
  function bindUniformFrameNavigation(frame){
   if(!frame)return;
@@ -311,8 +380,7 @@
    if(route.origin!==location.origin||!['/','/index.html'].includes(route.pathname))return;
    const activity=String(route.searchParams.get('adminActivity')||'');
    if(/^(calendarActivity|fieldTrip|yearEndDinner):[A-Za-z0-9_-]{1,80}$/.test(activity)&&state.me?.role==='admin'&&route.searchParams.get('activitySchool')===state.me.schoolId){
-    const query=new URLSearchParams({embedded:'school',task:'activity',activity,activitySchool:state.me.schoolId});
-    frame.src='/uniform-event-admin.html?'+query;
+    frame.src=uniformWorkspaceUrl({task:'activity',activity,activitySchool:state.me.schoolId});
     window.openSchoolAdminWorkspace('uniformAdmin').catch(error=>toast('返回原活動失敗：'+error.message));return;
    }
    // Repair cached links or a native navigation that placed the full application in this frame.
@@ -442,9 +510,8 @@
   const uniformFrame=root.querySelector('#awUniformFrame');
   bindUniformFrameNavigation(uniformFrame);
   if(activityEntry&&uniformFrame){
-   const query=new URLSearchParams({embedded:'school',task:'activity',activity:activityEntry,activitySchool:state.me.schoolId});
-   uniformFrame.src='/uniform-event-admin.html?'+query;activityEntryHandled=true;
-  }else if(group==='uniformAdmin'&&uniformFrame&&uniformFrame.getAttribute('src')==='about:blank')uniformFrame.src='/uniform-event-admin.html?embedded=school&v=20261122-activity-date-bounds';
+   uniformFrame.src=uniformWorkspaceUrl({task:'activity',activity:activityEntry,activitySchool:state.me.schoolId});activityEntryHandled=true;
+  }else if(group==='uniformAdmin'&&uniformFrame&&uniformFrame.getAttribute('src')==='about:blank')uniformFrame.src=uniformWorkspaceUrl();
   const learningTask=['overview','practice'].includes(state.adminLearningWorkspaceTask)?state.adminLearningWorkspaceTask:'overview';
   const learningOverview=root.querySelector('.aw-learning-overview'),learningPractice=root.querySelector('.aw-learning-practice');
   learningOverview.hidden=group!=='grades'||learningTask!=='overview';learningPractice.hidden=group!=='grades'||learningTask!=='practice';
@@ -534,14 +601,14 @@
     }
     if(b.dataset.adminTodo==='parents'){await window.openSchoolAdminWorkspace('accounts');state.adminAccountWorkspaceTask='pending';organize();requestAnimationFrame(()=>document.querySelector('.aw-account-work-heading')?.scrollIntoView({block:'start',behavior:'smooth'}));return}
     if(b.dataset.adminTodo==='finance'){await window.openSchoolAdminService('finance');return}
-    const task={tshirt:'tshirt',competition:'competition',competitionPayment:'competition'}[b.dataset.adminTodo];if(task){await window.openSchoolAdminWorkspace('uniformAdmin');const frame=document.getElementById('awUniformFrame');if(frame)frame.src='/uniform-event-admin.html?embedded=school&v=20261122-activity-date-bounds&task='+encodeURIComponent(task)}return;
+    const task={tshirt:'tshirt',competition:'competition',competitionPayment:'competition'}[b.dataset.adminTodo];if(task){await window.openSchoolAdminWorkspace('uniformAdmin');const frame=document.getElementById('awUniformFrame');if(frame)frame.src=uniformWorkspaceUrl({task})}return;
    }
    const task=guideTasks[b.dataset.adminGuide];if(task){
     try{localStorage.setItem(guideKey(),'done')}catch{}const intro=document.querySelector('.aw-onboarding');if(intro)intro.open=false;
     state.adminGuideTask=b.dataset.adminGuide;
     if(groups[task[1]])await window.openSchoolAdminWorkspace(task[1]);
-    else if(task[1]==='uniformAdmin'){await window.openSchoolAdminWorkspace('uniformAdmin');document.getElementById('awUniformFrame').src='/uniform-event-admin.html?embedded=school&v=20261122-activity-date-bounds&task=guideUniform'}
-    else if(task[1]==='activitySettings'){await window.openSchoolAdminWorkspace('uniformAdmin');document.getElementById('awUniformFrame').src='/uniform-event-admin.html?embedded=school&v=20261122-activity-date-bounds&task=activity'}
+    else if(task[1]==='uniformAdmin'){await window.openSchoolAdminWorkspace('uniformAdmin');document.getElementById('awUniformFrame').src=uniformWorkspaceUrl({task:'guideUniform'})}
+    else if(task[1]==='activitySettings'){await window.openSchoolAdminWorkspace('uniformAdmin');document.getElementById('awUniformFrame').src=uniformWorkspaceUrl({task:'activity'})}
     else await window.desktopNavigate(task[1]);
     if(b.dataset.adminGuide==='parents')state.adminAccountWorkspaceTask='pending';organize();
    }
@@ -649,7 +716,7 @@
    if(data.service!=='line'||!/^(calendarActivity|fieldTrip|yearEndDinner):[A-Za-z0-9_-]{1,80}$/.test(data.activity)||entry.searchParams.get('fromActivity')!==data.activity)return;
    const uniform=document.getElementById('awUniformFrame');if(!uniform)return;
    let selected;try{const doc=uniform.contentDocument;selected=doc.getElementById('configModule')?.value+':'+doc.getElementById('existingActivity')?.value}catch{}
-   if(selected!==data.activity){const query=new URLSearchParams({embedded:'school',task:'activity',activity:data.activity,activitySchool:state.me.schoolId});uniform.src='/uniform-event-admin.html?'+query}
+   if(selected!==data.activity)uniform.src=uniformWorkspaceUrl({task:'activity',activity:data.activity,activitySchool:state.me.schoolId});
    window.openSchoolAdminWorkspace('uniformAdmin').catch(error=>toast('返回原活動失敗：'+error.message));return;
   }
   window.openSchoolAdminWorkspace('home').catch(error=>toast('返回工作首頁失敗：'+error.message));

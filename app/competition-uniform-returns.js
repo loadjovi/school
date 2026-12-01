@@ -7,10 +7,8 @@ const labels={RECEIVED:"已收回｜待確認送洗",WASHING:"送洗中｜待確
 const nameOf=student=>String(student.studentName||student.name||"").trim().normalize("NFC");
 const rosterByName=new Map(roster.map(row=>[row[1].normalize("NFC"),row]));
 let returns=[],issues=[],studentRows=new Map();
-const headers=()=>({"Content-Type":"application/json",...(window.uniformEventAuthHeaders?.()||{})});
 async function call(path,options={}){
- const response=await fetch("/api/"+path,{credentials:"same-origin",cache:"no-store",...options,headers:{...headers(),...(options.headers||{})}});
- const data=await response.json().catch(()=>({}));if(!response.ok)throw Error(data.error||"HTTP "+response.status);return data;
+ return window.uniformEventRequest(path,options);
 }
 function setSizes(style,preferred){
  const select=byId("competitionReturnSize");

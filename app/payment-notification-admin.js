@@ -3,11 +3,9 @@
   let authorized=window.uniformFinanceWorkspace?.authorized===true;
   const isFinanceWorkspace=()=>window.uniformFinanceWorkspace?.isFinance===true||document.documentElement.classList.contains('finance-workspace');
   const canUse=()=>isFinanceWorkspace()&&authorized;
-  const headers=()=>window.uniformEventAuthHeaders?.()||{};
   async function call(method="GET",body){
     if(!canUse())throw Error('僅指定財務幹部可查看及操作財務通知');
-    const response=await fetch('/api/uniform-events/requests'+(method==="GET"?'?view=payment-notifications':''),{method,headers:{'Content-Type':'application/json',...headers()},credentials:'same-origin',cache:'no-store',...(body?{body:JSON.stringify(body)}:{})});
-    const data=await response.json().catch(()=>({}));if(!response.ok)throw Error(data.error||'通知狀態讀取失敗');return data;
+    return window.uniformEventRequest('uniform-events/requests'+(method==="GET"?'?view=payment-notifications':''),{method,...(body?{body:JSON.stringify(body)}:{})});
   }
   function text(data){
     const counts=`已通知 ${Number(data.sent||0)+Number(data.alreadySent||0)} 筆｜待寄 ${data.remaining||0} 筆｜失敗 ${data.failed||0} 筆｜待查 ${data.unconfirmed||0} 筆`;

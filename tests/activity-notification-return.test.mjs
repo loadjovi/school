@@ -16,10 +16,11 @@ function returnLinks(url){
  runInNewContext(source+";setupActivityReturn()",{URLSearchParams,location:{search:new URL(url,origin).search},$:id=>elements[id]});return elements;
 }
 function workspaceEntry(url,{role="admin",schoolId=school,page="admin"}={}){
+ const helper=workspace.slice(workspace.indexOf(" function uniformWorkspaceUrl("),workspace.indexOf(" function uniformWorkspaceRequestAllowed("));
  const parser=workspace.slice(workspace.indexOf(" let activityEntryHandled=false;"),workspace.indexOf(" function organize(){"));
  const block=workspace.slice(workspace.indexOf("  const uniformFrame=root.querySelector('#awUniformFrame');"),workspace.indexOf("  const learningTask="));
  const context={bindUniformFrameNavigation(){},URLSearchParams,location:{search:new URL(url,origin).search},state:{me:{role,schoolId},page}};
- return runInNewContext(parser+";({get:activityWorkspaceEntry,mount:(root,group,activityEntry)=>{"+block+"}})",context);
+ return runInNewContext(helper+parser+";({get:activityWorkspaceEntry,mount:(root,group,activityEntry)=>{"+block+"}})",context);
 }
 function restoreForm(url,items=[item],verifiedSchool=school){
  const elements={configModule:{value:"yearEndDinner"},existingActivity:{value:"other"},configSaveFeedback:{textContent:""},config:{elements:{},scrollIntoView(){this.scrolled=true}}};

@@ -148,7 +148,8 @@ test("school home lists buyouts awaiting transfer separately from public review 
 });
 test("buyout todo clicks open the competition application list in the existing school workspace",async()=>{
  const start=workspace.indexOf(" document.addEventListener('click',async e=>{"),end=workspace.indexOf(" document.addEventListener('click',e=>{",start);let click;const calls=[],frame={src:""};
- runInNewContext(workspace.slice(start,end),{document:{addEventListener:(_event,fn)=>{click=fn},getElementById:()=>frame},window:{openSchoolAdminWorkspace:async group=>calls.push(group)},encodeURIComponent,toast:message=>{throw Error(message)}});
+ const helper=workspace.slice(workspace.indexOf(" function uniformWorkspaceUrl("),workspace.indexOf(" function uniformWorkspaceRequestAllowed("));
+ runInNewContext(helper+workspace.slice(start,end),{state:{me:{schoolId:"school-a"}},URLSearchParams,document:{addEventListener:(_event,fn)=>{click=fn},getElementById:()=>frame},window:{openSchoolAdminWorkspace:async group=>calls.push(group)},encodeURIComponent,toast:message=>{throw Error(message)}});
  await click({preventDefault(){},target:{closest:()=>({dataset:{adminTodo:"competitionPayment"},hasAttribute:()=>false})}});assert.deepEqual(calls,["uniformAdmin"]);assert.match(frame.src,/uniform-event-admin.html\?embedded=school.*task=competition/);
 });
 test("uniform todos become visible while attendance is still loading instead of hiding behind that request",async()=>{

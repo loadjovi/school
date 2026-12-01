@@ -21,6 +21,7 @@ function harness({finance=false,authorized=false,fetchResponse}={}){
   const window={uniformFinanceWorkspace:{isFinance:finance,authorized},uniformEventAuthHeaders:()=>({'X-School-Id':store.get('school_context_id')}),addEventListener:(name,handler)=>(listeners[name]??=[]).push(handler),dispatchEvent:event=>{for(const handler of listeners[event.type]||[])handler(event)}};
   const response={status:'preview',uniformStates:[],financeStates:[],deliveryPolicy:'line_first_email_fallback'};
   const fetch=async(url,options)=>{calls.push({url,options});if(fetchResponse)return fetchResponse(url,options,calls.length);return {ok:true,json:async()=>response}};
+  window.uniformEventRequest=async(path,options={})=>{const result=await fetch(path.startsWith('/api/')?path:'/api/'+path,{...options,headers:{'Content-Type':'application/json',...window.uniformEventAuthHeaders()}}),data=await result.json();if(!result.ok)throw Error(data.error||'request failed');return data};
   vm.runInNewContext(source,{window,document,fetch,sessionStorage:{getItem:key=>store.get(key)},CustomEvent:class{constructor(type,options={}){this.type=type;this.detail=options.detail}},setInterval:handler=>intervals.push(handler),Date,Number,Object,String,Error});
   const emit=async(type,detail)=>{window.dispatchEvent({type,detail});await flush()};
   return {window,document,calls,area,financePanel,intervals,response,store,emit,flush};

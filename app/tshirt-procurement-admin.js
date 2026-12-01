@@ -9,8 +9,7 @@ const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 async function call(path,options={}){
  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),options.method==="POST"?90000:20000);
  try{
-  const r=await fetch("/api/"+path,{credentials:"same-origin",cache:"no-store",...options,signal:controller.signal,headers:{"Content-Type":"application/json",...(window.uniformEventAuthHeaders?.()||{})}});
-  const body=await r.json().catch(()=>({}));if(!r.ok)throw Error(body.error||"HTTP "+r.status);return body;
+  return await window.uniformEventRequest(path,{...options,signal:controller.signal});
  }finally{clearTimeout(timeout)}
 }
 function exportEnabled(value){$("exportTshirtPlan").disabled=!value;$("exportTshirtSupplierPlan").disabled=!value;if(!value)$("confirmTshirtPurchaseOrder").disabled=true}

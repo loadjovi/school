@@ -1,12 +1,8 @@
 const $=id=>document.getElementById(id);
 let links=[],records=[],names=new Map();
 let parentSearch="",parentRole="ALL";
-const headers=()=>({"Content-Type":"application/json",...(window.uniformEventAuthHeaders?.()||{})});
 async function call(path,options={}){
- const r=await fetch("/api/"+path,{credentials:"same-origin",cache:"no-store",...options,headers:{...headers(),...(options.headers||{})}});
- const d=await r.json().catch(()=>({}));
- if(!r.ok)throw Error(d.error||"HTTP "+r.status);
- return d;
+ return window.uniformEventRequest(path,options);
 }
 function displayTime(value){if(!value)return "—";const date=new Date(value);return Number.isNaN(date.getTime())?String(value):new Intl.DateTimeFormat("zh-TW",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}).format(date)}
 const loanStatus=x=>({REQUESTED:"已申請，尚未領取",ISSUED_LIFETIME:"已領取（終身一次）",BORROWED:"已拆封團 T｜借用中",WASHING:"已拆封團 T｜家長送洗中",RETURNED:"已洗淨歸還｜已回已拆封庫存"})[x.status]||x.status;

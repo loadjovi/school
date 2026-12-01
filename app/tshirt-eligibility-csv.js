@@ -12,16 +12,9 @@ function download(rows,mode){
 }
 async function exportEligibility(mode="current"){
  try{
-  const headers=typeof window.uniformEventAuthHeaders==="function"?window.uniformEventAuthHeaders():{};
-  const r=await fetch("/api/student-master",{credentials:"same-origin",cache:"no-store",headers});
-  if(r.status===401)throw Error("登入驗證失敗（HTTP 401）。請重新登入。");
-  if(r.status===403)throw Error("權限不足（HTTP 403）。請切換為此校管理員。");
-  if(!r.ok)throw Error("無法取得學生主檔（HTTP "+r.status+"）");
-  const payload=await r.json();
+  const payload=await window.uniformEventRequest("student-master");
   const students=Array.isArray(payload)?payload:(payload.items||[]);
-  const historyResponse=await fetch("/api/uniform-events/tshirt-historical-size",{credentials:"same-origin",cache:"no-store",headers});
-  if(!historyResponse.ok)throw Error("無法讀取最新團 T 領取紀錄，已停止匯出，請稍後重試（HTTP "+historyResponse.status+"）");
-  const historyData=await historyResponse.json().catch(()=>({}));
+  const historyData=await window.uniformEventRequest("uniform-events/tshirt-historical-size");
   if(!Array.isArray(historyData.items))throw Error("團 T 領用紀錄格式不正確，已停止匯出");
   const historical=new Map(historyData.items.map(item=>[String(item.studentId||""),item]));
   const map=new Map();

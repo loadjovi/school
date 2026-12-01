@@ -1,10 +1,5 @@
 // Bank account details are never stored in the public event config endpoint.
-function bankAuthHeaders(){
- const token=sessionStorage.getItem("google_id_token")||"";
- const schoolId=sessionStorage.getItem("school_context_id")||"";
- const roleContext=sessionStorage.getItem("role_context")||"";
- return {...(token&&token!=="cookie-session"?{"X-Google-ID-Token":token}:{}),...(schoolId?{"X-School-Id":schoolId}:{}),...(roleContext?{"X-Role-Context":roleContext}:{})};
-}
+const bankRequest=(path,options={})=>window.uniformEventRequest(path,options);
 const moduleEl=document.getElementById("configModule");
 const activityEl=document.getElementById("existingActivity");
 const panel=document.getElementById("dinnerBankPanel");
@@ -23,8 +18,7 @@ async function refresh(){
  if(!id){document.getElementById("bankCurrentSummary").textContent="請先儲存並選擇既有期末聚餐活動。";message.textContent="請先按上方「儲存設定」建立活動；儲存成功後會自動選取活動，再設定收款帳戶。";for(const f of fields)form.elements[f].value="";return}
  message.textContent="目前活動："+activityEl.selectedOptions[0]?.textContent+"；讀取收款帳戶中…";
  try{
-  const res=await fetch("/api/uniform-events/dinner-payment-account?activityId="+encodeURIComponent(id),{credentials:"same-origin",headers:bankAuthHeaders()});
-  const data=await res.json();if(!res.ok)throw Error(data.error||"HTTP "+res.status);
+  const data=await bankRequest("uniform-events/dinner-payment-account?activityId="+encodeURIComponent(id));
   if(current!==id)return;
   for(const f of fields)form.elements[f].value=data.item?.[f]||"";
   message.textContent=data.item?"已載入收款帳戶（僅管理員可查看）。":"尚未設定收款帳戶。";
@@ -40,8 +34,7 @@ form.addEventListener("submit",async e=>{
  const payload={activityId:id};for(const f of fields)payload[f]=form.elements[f].value.trim();
  if(!confirm("確認儲存此期末聚餐的活動收款帳戶？若活動已啟用，新帳號將立即顯示給家長，請先核對資料。"))return;
  try{
-  const res=await fetch("/api/uniform-events/dinner-payment-account",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json",...bankAuthHeaders()},body:JSON.stringify(payload)});
-  const data=await res.json();if(!res.ok)throw Error(data.error||"HTTP "+res.status);
+  await bankRequest("uniform-events/dinner-payment-account",{method:"POST",body:JSON.stringify(payload)});
   message.textContent="收款帳戶已儲存，正在重新讀取資料驗證…";await refresh();if(!message.textContent.startsWith("已載入收款帳戶"))throw Error("已送出儲存，但重新讀取未確認成功："+message.textContent);message.textContent="活動收款帳戶已儲存並完成讀回驗證；啟用家長端顯示後即開放報名與匯款。";window.dispatchEvent(new Event("dinnerBankAccountSaved"));
  }catch(err){message.textContent="儲存或讀回驗證未完成："+err.message}
 });
@@ -53,8 +46,7 @@ let templates=[];
 async function loadTemplates(){
  if(!window.uniformFinanceWorkspace?.authorized)return;
  try{
-  const response=await fetch("/api/uniform-events/payment-account-templates",{credentials:"same-origin",headers:bankAuthHeaders()});
-  const data=await response.json();if(!response.ok)throw Error(data.error||"HTTP "+response.status);
+  const data=await bankRequest("uniform-events/payment-account-templates");
   templates=data.items||[];
   window.dispatchEvent(new Event("uniformBankTemplatesLoaded"));
   const old=templateSelect.value;
@@ -79,8 +71,7 @@ templateForm.addEventListener("submit",async e=>{
  for(const key of fields)payload[key]=templateForm.elements[key].value.trim();
  if(!confirm("儲存內部帳戶範本？此範本僅供後台管理員選用，不會公布給家長，也不會自動變更已建立活動的收款帳戶。"))return;
  try{
-  const response=await fetch("/api/uniform-events/payment-account-templates",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json",...bankAuthHeaders()},body:JSON.stringify(payload)});
-  const data=await response.json();if(!response.ok)throw Error(data.error||"HTTP "+response.status);
+  const data=await bankRequest("uniform-events/payment-account-templates",{method:"POST",body:JSON.stringify(payload)});
   await loadTemplates();templateSelect.value=data.id;
   templateForm.querySelector("#templateSaveFeedback").textContent="帳戶範本已儲存；期末聚餐可在活動設定選取帳戶，啟用時自動套用。已綁定的舊帳戶不會自動更新。";
  }catch(err){templateForm.querySelector("#templateSaveFeedback").textContent="範本儲存失敗："+err.message}
@@ -158,7 +149,7 @@ function installQuickBankBinding(){
  async function updateBound(){
   const id=activityEl.value;if(selectionActivityId&&selectionActivityId!==id)select.value="";selectionActivityId=id;boundAccount=null;fill();
   if(!id)return;
-  try{const res=await fetch("/api/uniform-events/dinner-payment-account?activityId="+encodeURIComponent(id),{credentials:"same-origin",headers:bankAuthHeaders()});const data=await res.json();if(id!==activityEl.value)return;if(!res.ok)throw Error(data.error||"HTTP "+res.status);boundAccount=data.item||null;fill();}catch(e){status.textContent="讀取目前活動帳戶失敗："+e.message}
+  try{const data=await bankRequest("uniform-events/dinner-payment-account?activityId="+encodeURIComponent(id));if(id!==activityEl.value)return;boundAccount=data.item||null;fill();}catch(e){status.textContent="讀取目前活動帳戶失敗："+e.message}
  }
  function fill(){
   const previous=select.value;
@@ -175,12 +166,10 @@ function installQuickBankBinding(){
   if(!validAccount(target))throw Error("請先選擇有效的收款帳戶。");
   if(!boundAccount||fields.some(f=>String(boundAccount[f])!==String(target[f]))){
    const payload={activityId:id};for(const f of fields)payload[f]=target[f];
-   const response=await fetch("/api/uniform-events/dinner-payment-account",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json",...bankAuthHeaders()},body:JSON.stringify(payload)});
-   const data=await response.json().catch(()=>({}));if(!response.ok)throw Error("綁定收款帳戶失敗："+(data.error||"HTTP "+response.status));
+   try{await bankRequest("uniform-events/dinner-payment-account",{method:"POST",body:JSON.stringify(payload)})}catch(error){throw Error("綁定收款帳戶失敗："+error.message)}
   }
-  const verify=await fetch("/api/uniform-events/dinner-payment-account?activityId="+encodeURIComponent(id),{credentials:"same-origin",cache:"no-store",headers:bankAuthHeaders()});
-  const verified=await verify.json().catch(()=>({}));
-  if(!verify.ok||!validAccount(verified.item)||fields.some(f=>String(verified.item[f])!==String(target[f])))throw Error("收款帳戶讀回驗證失敗，活動尚未啟用。"+(verified.error||""));
+  const verified=await bankRequest("uniform-events/dinner-payment-account?activityId="+encodeURIComponent(id));
+  if(!validAccount(verified.item)||fields.some(f=>String(verified.item[f])!==String(target[f])))throw Error("收款帳戶讀回驗證失敗，活動尚未啟用。"+(verified.error||""));
   boundAccount=verified.item;fill();
  };
  window.hasDinnerBankTemplateSelection=()=>!!selectedTemplate();

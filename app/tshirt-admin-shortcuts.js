@@ -90,11 +90,8 @@ function renderRoster(){
     if(!window.confirm("請核對："+name+" 已實際領到團 T "+size+" 尺寸 1 件，交付對象："+to+"。送出後將等待家長確認收到，確定嗎？"))return;
     confirmButton.disabled=true;feedback.textContent="正在登記學校交付…";
     try{
-     const headers=typeof window.uniformEventAuthHeaders==="function"?window.uniformEventAuthHeaders():{};
-     const response=await fetch("/api/uniform-events/tshirt-historical-size",{method:"PATCH",credentials:"same-origin",cache:"no-store",headers:{...headers,"Content-Type":"application/json"},
+     await window.uniformEventRequest("uniform-events/tshirt-historical-size",{method:"PATCH",
       body:JSON.stringify({studentId,action:"SCHOOL_CONFIRM_HANDOFF",etag:history.etag,issuedSize:size,quantity:1,handoffTo:to,confirmedIssued:true})});
-     const result=await response.json().catch(()=>({}));
-     if(!response.ok)throw Error(result.error||("HTTP "+response.status));
      await loadRoster();
      byId("tshirtRosterStatus").textContent=name+" 已記錄學校交付團 T（"+size+"）1 件，待家長確認收到。";
     }catch(error){feedback.textContent="發放確認失敗："+error.message;confirmButton.disabled=false}
@@ -109,10 +106,7 @@ function renderRoster(){
     if(!confirm(`將 ${name} 的團 T 尺寸 ${size} 退回待填寫？已領取紀錄會保留。`))return;
     reset.disabled=true;
     try{
-     const headers=typeof window.uniformEventAuthHeaders==="function"?window.uniformEventAuthHeaders():{};
-     const response=await fetch("/api/uniform-events/tshirt-historical-size",{method:"PATCH",credentials:"same-origin",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({studentId,action:"RESET_SIZE",etag:history.etag})});
-     const result=await response.json().catch(()=>({}));
-     if(!response.ok)throw Error(result.error||`HTTP ${response.status}`);
+     await window.uniformEventRequest("uniform-events/tshirt-historical-size",{method:"PATCH",body:JSON.stringify({studentId,action:"RESET_SIZE",etag:history.etag})});
      await loadRoster();
      byId("tshirtRosterStatus").textContent=`${name} 的團 T 尺寸已退回待填寫；原有領用紀錄保留。`;
     }catch(error){alert(`重設失敗：${error.message}`);reset.disabled=false}
@@ -127,20 +121,17 @@ function renderRoster(){
 async function loadRoster(){
  rosterLoaded=true;
  try{
-  const headers=typeof window.uniformEventAuthHeaders==="function"?window.uniformEventAuthHeaders():{};
   const [rosterResult,historyResult]=await Promise.allSettled([
-   fetch("/api/student-master",{credentials:"same-origin",cache:"no-store",headers}),
-   fetch("/api/uniform-events/tshirt-historical-size",{credentials:"same-origin",cache:"no-store",headers})
+   window.uniformEventRequest("student-master"),
+   window.uniformEventRequest("uniform-events/tshirt-historical-size")
   ]);
   if(rosterResult.status!=="fulfilled")throw rosterResult.reason;
-  const r=rosterResult.value;
-  if(!r.ok)throw Error("學生主檔讀取失敗（HTTP "+r.status+"）");
   historicalSizes=new Map();historyLoadError="";
-  if(historyResult.status==="fulfilled"&&historyResult.value.ok){
-   const history=await historyResult.value.json();
+  if(historyResult.status==="fulfilled"){
+   const history=historyResult.value;
    for(const item of history.items||[])if(item.studentId)historicalSizes.set(String(item.studentId),item);
-  }else historyLoadError=historyResult.status==="rejected"?String(historyResult.reason):"HTTP "+historyResult.value.status;
-  const data=await r.json(),list=Array.isArray(data)?data:(data.items||[]);
+  }else historyLoadError=String(historyResult.reason);
+  const data=rosterResult.value,list=Array.isArray(data)?data:(data.items||[]);
   students=list.filter(s=>normalizedGroup(s.groupName||s.group));
   if(!students.length){byId("tshirtRosterStatus").textContent="學生主檔沒有可辨識的 A、B、儲備團資料，請核對團別欄位。";return}
   renderRoster();

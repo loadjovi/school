@@ -73,11 +73,7 @@ if(root){
   root.append(foot);
  }
  async function fetchJson(path,options={}){
-  const response=await fetch("/api/"+path,{...options,credentials:"same-origin",cache:"no-store",
-   headers:{"Content-Type":"application/json",...window.uniformEventAuthHeaders?.()}});
-  const data=await response.json().catch(()=>({}));
-  if(!response.ok)throw Error(data.error||"HTTP "+response.status);
-  return data;
+  return window.uniformEventRequest(path,options);
  }
  let loading=false;
  async function reload(){

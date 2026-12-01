@@ -34,7 +34,8 @@ function parentRuntime(){
  const window={openSchoolAdminWorkspace:async group=>opened.push(group),addEventListener:(type,fn)=>{if(type==="message")messages.push(fn)}};
  const state={me:{role:"admin",schoolId:"school-a",email:"admin@example.test"}},scopeKey=()=>state.me.email+"|"+state.me.schoolId;
  const context={window,state,scopeKey,document:{getElementById:()=>frame},URL,URLSearchParams,location:{origin},toast:value=>errors.push(value)};
- const helper=workspace.slice(workspace.indexOf(" function bindUniformFrameNavigation("),workspace.indexOf(" const setGroup=",workspace.indexOf(" function bindUniformFrameNavigation(")));
+ const urlHelper=workspace.slice(workspace.indexOf(" function uniformWorkspaceUrl("),workspace.indexOf(" function uniformWorkspaceRequestAllowed("));
+ const helper=urlHelper+workspace.slice(workspace.indexOf(" function bindUniformFrameNavigation("),workspace.indexOf(" const setGroup=",workspace.indexOf(" function bindUniformFrameNavigation(")));
  const start=workspace.indexOf(" window.addEventListener('message',event=>{"),end=workspace.indexOf(" window.addEventListener('message',event=>{",start+1);
  const bind=runInNewContext(helper+workspace.slice(start,end)+";bindUniformFrameNavigation",context);bind(frame);bind(frame);
  return {frame,loads,opened,errors,state,scopeKey,bind:()=>bind(frame),message:({origin:senderOrigin=origin,source=frame.contentWindow,data}={})=>messages[0]({origin:senderOrigin,source,data})};

@@ -24,18 +24,52 @@ function adminAuthHeaders(){
  return {...(token&&token!=="cookie-session"?{"X-Google-ID-Token":token}:{}),...(schoolId?{"X-School-Id":schoolId}:{}),...(roleContext?{"X-Role-Context":roleContext}:{})};
 }
 window.uniformEventAuthHeaders=adminAuthHeaders;
+function schoolUniformWorkspaceTransport(){
+ const query=new URLSearchParams(location.search);
+ const embeddedValues=query.getAll("embedded"),serviceValues=query.getAll("workspaceService"),schoolValues=query.getAll("workspaceSchool");
+ const embedded=embeddedValues.length===1&&embeddedValues[0]==="school"&&serviceValues.length===1&&serviceValues[0]==="uniform"&&schoolValues.length===1&&!!schoolValues[0];
+ if(window.parent===window)return null;
+ let operationsFrame=false;try{operationsFrame=window.frameElement?.id==="awUniformFrame"}catch{}
+ const claimsUniformWorkspace=operationsFrame||serviceValues.includes("uniform")||embeddedValues.includes("school")&&!serviceValues.length;
+ const unavailable=()=>Promise.reject(Object.assign(Error("管理工作階段尚未完成載入，請重新整理平台"),{status:503}));
+ if(!embedded)return claimsUniformWorkspace?unavailable:null;
+ try{
+  if(window.parent.location.origin===location.origin&&typeof window.parent.schoolUniformWorkspaceRequest==="function")return (path,options)=>window.parent.schoolUniformWorkspaceRequest(window,path,options);
+ }catch{}
+ return unavailable;
+}
+function abortableRequest(promise,signal){
+ if(!signal)return promise;
+ if(signal.aborted)return Promise.reject(new DOMException("Aborted","AbortError"));
+ return new Promise((resolve,reject)=>{
+  const abort=()=>reject(new DOMException("Aborted","AbortError"));
+  signal.addEventListener("abort",abort,{once:true});
+  promise.then(resolve,reject).finally(()=>signal.removeEventListener("abort",abort));
+ });
+}
+async function uniformEventRequest(path,options={}){
+ const requestPath=String(path||"").startsWith("/api/")?String(path):"/api/"+String(path||"").replace(/^\/+/,"");
+ const transport=schoolUniformWorkspaceTransport();
+ if(transport)return abortableRequest(transport(requestPath,{method:options.method||"GET",...(options.body===undefined?{}:{body:options.body})}),options.signal);
+ const response=await fetch(requestPath,{...options,credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json",...adminAuthHeaders(),...(options.headers||{})}});
+ const data=await response.json().catch(()=>({}));
+ if(!response.ok){const error=Error(data.error||"HTTP "+response.status);error.status=response.status;error.code=data.code||"";throw error}
+ return data;
+}
+window.uniformEventRequest=uniformEventRequest;
 async function api(path,options={}){
  const controller=new AbortController();
  const timeoutMs=path==="uniform-events/receiving"&&options.method==="POST"?60000:["uniform-events/requests","uniform-events/config","uniform-events/payment-resolution","uniform-events/inventory"].includes(path)&&["PATCH","POST"].includes(options.method)?45000:12000;
  const timeout=setTimeout(()=>controller.abort(),timeoutMs);
- let r;
- try{r=await fetch("/api/"+path,{...options,signal:controller.signal,credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json",...adminAuthHeaders(),...(options.headers||{})}})}
- catch(e){if(e.name==="AbortError")throw Error("API 等待逾時（"+(timeoutMs/1000)+" 秒）；操作結果尚未確認，請查核入庫紀錄");throw e}
+ let data;
+ try{data=await uniformEventRequest(path,{...options,signal:controller.signal})}
+ catch(e){
+  if(e.name==="AbortError")throw Error("API 等待逾時（"+(timeoutMs/1000)+" 秒）；操作結果尚未確認，請查核入庫紀錄");
+  if(e.status===401){setAuthGate("登入已失效，請由平台首頁重新登入。");throw Error("登入已失效，請重新登入")}
+  if(e.status===403){if(/財務/.test(String(e.message||""))){if(financeWorkspace)setAuthGate(e.message);throw e;}setAuthGate("目前帳號沒有此校管理員權限。");throw Error("權限不足，請確認登入學校與角色")}
+  throw e;
+ }
  finally{clearTimeout(timeout)}
- const data=await r.json().catch(()=>({}));
- if(r.status===401){setAuthGate("API 回傳 401 Unauthorized：登入憑證未通過後端驗證，所有管理操作已停用。");throw Error("401 Unauthorized：請重新登入")}
- if(r.status===403){if(/財務/.test(String(data.error||""))){if(financeWorkspace)setAuthGate(data.error);throw Error(data.error);}setAuthGate("API 回傳 403 Forbidden：目前帳號沒有此校管理員權限。");throw Error("403 Forbidden：權限不足")}
- if(!r.ok){const error=Error(data.error||"HTTP "+r.status);error.code=data.code||"";throw error}
  if(data.paymentNotification&&window.finishPaymentNotificationBatches){
   data.paymentNotification=await window.finishPaymentNotificationBatches(data.paymentNotification);
   const n=data.paymentNotification;
@@ -612,12 +646,8 @@ syncConfig();
 async function load(){
  if(financeWorkspace)return loadInlineFinance();
  try{
-  const response=await fetch("/api/students",{credentials:"same-origin",cache:"no-store",headers:typeof window.uniformEventAuthHeaders==="function"?window.uniformEventAuthHeaders():{}});
-  if(response.ok){
-   const data=await response.json();
-   const students=Array.isArray(data)?data:(data.items||[]);
-   uniformStudentNames=new Map(students.filter(x=>x.studentId||x.id).map(x=>[String(x.studentId||x.id),String(x.name||x.studentName||"姓名待核對")]));
-  }
+  const data=await uniformEventRequest("students"),students=Array.isArray(data)?data:(data.items||[]);
+  uniformStudentNames=new Map(students.filter(x=>x.studentId||x.id).map(x=>[String(x.studentId||x.id),String(x.name||x.studentName||"姓名待核對")]));
  }catch(error){console.warn("團服申請學生姓名查詢失敗",error)}
  const sections=[
   {path:"uniform-events/family-registration",status:"familyStatus",render:data=>{cachedFamilyRegistrations=data.items||[];refreshFamilyStatistics()}},
@@ -763,7 +793,7 @@ function financeCard(item,type){
   const form=document.createElement("form"),message=document.createElement("p"),submit=document.createElement("button"),fields={};submit.type="submit";submit.textContent="確認此筆已入帳";
   for(const [key,label,type] of [["date","銀行實際入帳日期","date"],["amount","銀行實收金額","number"],["lastFive","匯款末五碼","text"],["note","核帳說明","text"]]){const row=document.createElement("label"),input=document.createElement("input");row.textContent=label;input.type=type;input.required=true;if(key==="amount"){input.min="1";input.step="1"}if(key==="lastFive"){input.pattern="[0-9]{5}";input.maxLength=5}if(key==="note")input.maxLength=300;fields[key]=input;row.append(input);form.append(row)}
   form.append(submit,message);card.append(title,info,form);
-  form.addEventListener("submit",async event=>{event.preventDefault();if(!hasFinanceAccess||!financeWorkspace||!confirm("確認已核對銀行實際入帳？"))return;submit.disabled=true;try{await api("uniform-events/parent-loans",{method:"PATCH",body:JSON.stringify({action:"VERIFY_DEMAND_PAYMENT",id:item.id,etag:item.etag,bankPostedDate:fields.date.value,paidAmount:Number(fields.amount.value),lastFive:fields.lastFive.value,note:fields.note.value.trim()})});await loadInlineFinance()}catch(error){message.textContent=error.message;submit.disabled=false}});return card;
+  form.addEventListener("submit",async event=>{event.preventDefault();if(!hasFinanceAccess||!financeWorkspace||!confirm("確認已核對銀行實際入帳？"))return;submit.disabled=true;try{await api("uniform-events/parent-loans",{method:"POST",body:JSON.stringify({action:"VERIFY_DEMAND_PAYMENT",id:item.id,etag:item.etag,bankPostedDate:fields.date.value,paidAmount:Number(fields.amount.value),lastFive:fields.lastFive.value,note:fields.note.value.trim()})});await loadInlineFinance()}catch(error){message.textContent=error.message;submit.disabled=false}});return card;
  }
  if(window.paymentResolutionUI?.enabled()&&(item.paymentResolution||type==="staff")){card.append(title,info);window.paymentResolutionUI.financeControls(card,item,type,api,loadInlineFinance);return card}
  const form=document.createElement("form"),date=document.createElement("input"),note=document.createElement("textarea"),submit=document.createElement("button"),message=document.createElement("p");
