@@ -107,17 +107,29 @@ async function restoreParentLineAccountSession(schoolId){
   sessionStorage.setItem("role_context","parent");
   const query=new URLSearchParams(location.search);query.set("parentLineAccount",schoolId);
   history.replaceState({},"",location.pathname+"?"+query+(location.hash||""));
-  if(token&&!["line-session","cookie-session"].includes(token))headers["X-Google-ID-Token"]=token;
-  const scope=accountReturnIdentityScope();let profile;
+  // An existing LINE cookie is not proof of the Gmail household being linked.
+  // Select Google explicitly even when a new mobile tab has no sessionStorage.
+  headers["X-Google-ID-Token"]=token&&!["line-session","cookie-session"].includes(token)?token:"cookie-session";
+  const scope=accountReturnIdentityScope();let profile,response;
   try{
-    const response=await fetch("/api/me",{credentials:"same-origin",cache:"no-store",headers});
+    response=await fetch("/api/me",{credentials:"same-origin",cache:"no-store",headers});
     if(scope!==accountReturnIdentityScope())throw accountReturnCancelled();
-    if(!response.ok)throw Error("請以原本已綁定學生的 Gmail 重新登入，繼續 LINE 綁定；不需重填學生資料。");
+    if(!response.ok){
+      const code=Number.isInteger(response.status)?"PAR-HTTP-"+response.status:"PAR-RESPONSE";
+      throw Error((response.status===401?"此瀏覽器未保留有效的 Gmail 登入，請在同一個 Safari 或 Chrome 以原 Gmail 登入；不需重填學生資料。":response.status===403?"目前無法使用此校的家長身分，請聯絡管理員核對原 Gmail；不需重填學生資料。":"暫時無法確認 Gmail 登入，請稍後重試；不需重填學生資料。")+"（檢查碼："+code+"）");
+    }
     profile=await response.json();
-  }catch(error){if(scope!==accountReturnIdentityScope())throw accountReturnCancelled();throw error}
+  }catch(error){
+    if(scope!==accountReturnIdentityScope())throw accountReturnCancelled();
+    if(error?.staleAccountReturn||/PAR-/.test(error?.message||""))throw error;
+    throw Error("暫時無法確認 Gmail 登入，請檢查連線後重試；不需重填學生資料。（檢查碼："+(response?"PAR-RESPONSE":"PAR-NETWORK")+"）");
+  }
   if(scope!==accountReturnIdentityScope())throw accountReturnCancelled();
-  if(profile.schoolId!==schoolId||profile.authProvider!=="google"||profile.role!=="parent"){
-    throw Error("請使用原本已完成學生核准的 Gmail 登入，繼續 LINE 綁定；不需重新輸入學生姓名或學號。");
+  if(!profile||typeof profile!=="object"||Array.isArray(profile))throw Error("暫時無法讀取 Gmail 登入資料，請稍後重試；不需重填學生資料。（檢查碼：PAR-RESPONSE）");
+  if(profile.authProvider!=="google")throw Error("目前取得的是 LINE 登入身分，請在 Safari 或 Chrome 使用原 Gmail 繼續綁定；不需重填學生資料。（檢查碼：PAR-PROVIDER）");
+  if(profile.schoolId!==schoolId)throw Error("目前 Gmail 登入的學校不符，請使用此校原本已核准的家長 Gmail；不需重填學生資料。（檢查碼：PAR-SCHOOL）");
+  if(profile.role!=="parent"){
+    throw Error("此 Gmail 尚未取得本校已核准家長身分，請確認選用原帳號，或請管理員核對學生關係；不需重新輸入學生姓名或學號。（檢查碼：PAR-ROLE）");
   }
   state.token=token&&!["line-session","cookie-session"].includes(token)?token:"cookie-session";
   sessionStorage.setItem("google_id_token",state.token);
@@ -484,7 +496,8 @@ function googleAccountExternalEntry(){
 }
 async function renderLogin(error=""){
   const recoverySchool=teacherLineAccountEntry();
-  const recovery=error&&recoverySchool?`<a class="secondary" href="/login-reset.html?schoolId=${encodeURIComponent(recoverySchool)}" style="display:block;text-align:center;text-decoration:none;margin-top:16px">重新開始登入</a><p class="muted">清除這台瀏覽器的舊登入後，再選 Gmail 或 LINE；已完成的帳號綁定會保留。</p>`:"";
+  const recoveryParent=parentLineAccountEntry();
+  const recovery=error&&(recoverySchool||recoveryParent)?`<a class="secondary" href="/login-reset.html?schoolId=${encodeURIComponent(recoverySchool||recoveryParent)}${recoveryParent&&!recoverySchool?"&account=parent":""}" style="display:block;text-align:center;text-decoration:none;margin-top:16px">重新開始登入</a><p class="muted">清除這台瀏覽器的舊登入後，${recoveryParent&&!recoverySchool?"使用原 Gmail 繼續家長 LINE 綁定":"再選 Gmail 或 LINE"}；已完成的帳號綁定與學生關係會保留。</p>`:"";
   document.getElementById("app").innerHTML=`<div class="login-wrap"><div class="login-card"><div class="logo">🎻</div><h1>聖心小學弦樂團</h1><p>家長、老師與管理員共用入口</p>${error?`<div class="error">${esc(error)}</div>`:""}<div id="googleBtn" style="display:flex;justify-content:center;margin-top:18px"></div><div id="tenantLineSignIn"></div>${recovery}<div class="notice" style="margin-top:16px">${adminFriendAccountEntry()?"請使用原本的管理員 Gmail 登入，繼續 LINE 綁定或確認好友狀態。":teacherLineAccountEntry()?"老師首次綁定請使用名冊中已建檔的 Gmail；完成綁定後，請使用上方的 LINE 登入按鈕。":parentLineAccountEntry()?"已核准的學生關係會沿用原 Gmail，LINE 綁定不需重填學生姓名或學號。":"家長第一次登入若尚未綁定學生，可填寫學生資料送交管理員確認。"}</div></div></div>`;
   renderLineLogin();
   if(window.__lineEmbedded){

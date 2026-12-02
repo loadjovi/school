@@ -269,7 +269,7 @@ function standaloneFixture({parentReturn=false}={}){
  const events={},calls=[],navigation=[],storage=new Map([['school_context_id','school-a'],['role_context','parent'],['google_id_token','token-a']]);
  let account={...unbound},profile={authProvider:'google',role:'parent',schoolId:'school-a',identityId:'parent-sub',email:'parent@example.test',systemName:'甲校',capabilities:{lineAccount:true}},override;
  const scope={document:{documentElement:{hasAttribute:()=>true},visibilityState:'visible',getElementById:id=>elements[id]||null,createElement:tag=>new Element(tag),addEventListener(){}},window:{addEventListener:(type,fn)=>events[type]=fn,removeEventListener:(type,fn)=>{if(events[type]===fn)delete events[type]}},location:{hash:'',search:parentReturn?'?parentLineAccount=school-a&line_link=confirm':'',pathname:'/line-account.html',assign:url=>navigation.push(url)},history:{replaceState(){}},sessionStorage:{getItem:key=>storage.get(key)||'',setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},URLSearchParams,URL,navigator:{userAgent:'Test'},console,
-  fetch:async(url,options)=>{calls.push({url,method:options?.method||'GET'});const custom=await override?.(url,options);return {ok:true,json:async()=>custom??(url==='/api/me'?profile:account)}}};
+  fetch:async(url,options)=>{calls.push({url,method:options?.method||'GET',headers:options?.headers});const custom=await override?.(url,options);return {ok:true,json:async()=>custom??(url==='/api/me'?profile:account)}}};
  const feeSource=readFileSync(new URL('../app/fee-collections.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('if(!legacyLineEntry)load();','this.standaloneLoad=load;');
  runInNewContext(source+'\n'+feeSource,scope);
  return {scope,elements,events,calls,storage,navigation,setLine:value=>account=value,setProfile:value=>profile=value,setOverride:value=>override=value};
@@ -302,6 +302,18 @@ test('the parent account return refuses a stale LINE or unapproved Gmail identit
   assert.match(h.elements.status.textContent,/不需重新填寫學生資料/);assert.equal(h.elements.lineBinding.textContent,'');
   assert.equal(h.storage.get('parent_line_account_return'),'school-a');
  }
+});
+
+test('a new mobile parent account tab explicitly selects its Gmail cookie for every account read',async()=>{
+ for(const token of ['', 'cookie-session', 'line-session']){
+  const h=standaloneFixture({parentReturn:true});h.storage.set('google_id_token',token);
+  await h.scope.standaloneLoad();assert.deepEqual(h.calls.map(call=>call.url),['/api/me','/api/line/school-account']);
+  assert.equal(h.calls.every(call=>call.headers['X-Google-ID-Token']==='cookie-session'),true);
+  assert.equal(h.calls.every(call=>call.method==='GET'),true);assert.equal(h.navigation.length,0);
+ }
+ const line=standaloneFixture();line.storage.set('google_id_token','line-session');
+ line.setProfile({role:'parent',authProvider:'line',schoolId:'school-a',capabilities:{lineAccount:true}});
+ await line.scope.standaloneLoad();assert.equal(line.calls[0].headers['X-Google-ID-Token'],'line-session');
 });
 
 test('a Gmail parent starts the dedicated parent OAuth path without requesting student identifiers',async()=>{

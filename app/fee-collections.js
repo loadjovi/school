@@ -19,11 +19,12 @@ const state={me:null,projects:[],templates:[],activities:[],line:null,busy:false
 
 function headers(){
   const token=sessionStorage.getItem("google_id_token")||"",school=sessionStorage.getItem("school_context_id")||"",role=sessionStorage.getItem("role_context")||"";
-  return {"Content-Type":"application/json",...(token&&token!=="cookie-session"?{"X-Google-ID-Token":token}:{}),...(school?{"X-School-Id":school}:{}),...(role?{"X-Role-Context":role}:{})};
+  const credential=parentAccountSchool&&(!token||["cookie-session","line-session"].includes(token))?"cookie-session":token;
+  return {"Content-Type":"application/json",...(credential&&(parentAccountSchool||credential!=="cookie-session")?{"X-Google-ID-Token":credential}:{}),...(school?{"X-School-Id":school}:{}),...(role?{"X-Role-Context":role}:{})};
 }
 async function api(path,options={}){
   const response=await fetch(`/api/${path}`,{...options,credentials:"same-origin",cache:"no-store",headers:{...headers(),...(options.headers||{})}}),data=await response.json().catch(()=>({}));
-  if(!response.ok)throw new Error(data.error||`HTTP ${response.status}`);return data;
+  if(!response.ok){const error=new Error(data.error||`HTTP ${response.status}`);error.status=response.status;throw error}return data;
 }
 function showStatus(message,type=""){$("status").textContent=message;$("status").hidden=!message;$('status').className=`notice ${type}`.trim()}
 function statusClass(status){return status==="REPORTED_UNVERIFIED"?"reported":status==="VERIFIED"?"":"closed"}
@@ -150,7 +151,7 @@ async function load(){
   const current=()=>!accountOnly||version===accountEntryVersion&&scope===accountEntryScope();
   try{
     const me=await api("me");if(!current())return;state.me=me;
-    if(parentAccountSchool&&(me.role!=='parent'||me.authProvider!=='google'||me.schoolId!==parentAccountSchool))throw Error('請以原本已綁定學生的 Gmail 登入後繼續 LINE 綁定；不需重填學生資料。');
+    if(parentAccountSchool&&(me.role!=='parent'||me.authProvider!=='google'||me.schoolId!==parentAccountSchool))throw Error('請以原本已綁定學生的 Gmail 登入後繼續 LINE 綁定；不需重新填寫學生資料。（檢查碼：'+(me.authProvider!=='google'?'PAR-PROVIDER':me.schoolId!==parentAccountSchool?'PAR-SCHOOL':'PAR-ROLE')+'）');
     if(teacherEmbedded){
       if(!teacherAccountRoles.has(me.role)||me.schoolId!==new URLSearchParams(location.search).get('schoolId'))throw Error('請以此校老師身分重新開啟 LINE 綁定。');
       document.body.classList.add('teacher-account-embedded');
@@ -180,7 +181,14 @@ async function load(){
     const message=lineError==="conflict"?"這個 Gmail 或 LINE 已有其他綁定，請聯絡學校管理員核對。":lineError?"LINE 授權未完成，請從本頁重新授權。":"";
     if(accountOnly)showStatus("");else showStatus(message||(params.get("line_link")==="confirm"?(state.line?.pendingLink?"請核對 Gmail 與 LINE 名稱，再確認綁定。":"綁定確認已逾時，請重新開始。"):billing?`已載入 ${state.projects.length} 個收費專案。`:""),message?"error":"");
     if(params.has("line_link")||lineError||params.has("line_friend")){for(const name of ["line_link","line_error","line_friend"])params.delete(name);history.replaceState({},"",location.pathname+(params.size?"?"+params:"")+location.hash)}
-  }catch(error){if(current()){showStatus(parentAccountSchool?'無法確認原本的 Gmail 家長身分，請返回平台以原 Gmail 登入後繼續 LINE 綁定；不需重新填寫學生資料。':error.message,"error");if($("projects"))$("projects").innerHTML=""}}
+  }catch(error){if(current()){
+    showStatus(parentAccountSchool?(error.status?'無法確認原本的 Gmail 家長身分，請在同一個 Safari 或 Chrome 以原 Gmail 登入後繼續；不需重填學生資料。（檢查碼：PAR-HTTP-'+error.status+'）':error.message):error.message,"error");
+    if(parentAccountSchool){
+      const link=document.createElement('a');link.className='button secondary';link.textContent='返回原 Gmail 登入';
+      link.href='/?'+new URLSearchParams({parentLineAccount:parentAccountSchool,openExternalBrowser:'1'});$('status').append(document.createElement('br'),link);
+    }
+    if($("projects"))$("projects").innerHTML="";
+  }}
 }
 
 document.addEventListener("click",async event=>{

@@ -5,6 +5,11 @@
   const schoolId=schools.length===1&&schools[0].length>=2&&schools[0].length<=60&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(schools[0])?schools[0]:"";
   const target=new URL("/",location.origin);
   if(schoolId)target.searchParams.set("schoolId",schoolId);
+  // A fixed parent screen hint preserves recovery after clearing old browser
+  // state; it grants no school or student access and is verified by /api/me.
+  if(schoolId&&query.getAll('account').length===1&&query.get('account')==='parent'){
+    target.searchParams.delete('schoolId');target.searchParams.set('parentLineAccount',schoolId);
+  }
   let busy=false,navigating=false;
   async function restart(){
     if(busy||navigating)return;

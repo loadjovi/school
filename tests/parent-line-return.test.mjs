@@ -27,10 +27,22 @@ test("approved Gmail parents return directly to LINE account confirmation with n
   assert.equal(url.pathname,"/line-account.html");assert.equal(url.searchParams.get("parentLineAccount"),"school-a");assert.equal(url.searchParams.get("line_link"),"confirm");
   assert.equal(h.requests.length,1);const {url:path,options}=h.requests[0];assert.equal(path,"/api/me");assert.equal(options.method,undefined);
   assert.equal(options.credentials,"same-origin");assert.equal(options.cache,"no-store");assert.equal(options.headers["X-Role-Context"],"parent");assert.equal(options.headers["X-School-Id"],"school-a");
-  assert.equal(options.headers["X-Google-ID-Token"],token==="google-token"?token:undefined);
+  assert.equal(options.headers["X-Google-ID-Token"],token==="google-token"?token:"cookie-session");
   assert.equal(h.storage.get("google_id_token"),token==="google-token"?token:"cookie-session");
  }
  assert.equal(JSON.stringify(parent),original);
+});
+
+test('parent recovery selects Google explicitly and stops after one failed read instead of using an old LINE identity',async()=>{
+ for(const token of ['', 'line-session', 'cookie-session']){
+  const h=fixture({token,status:401});await h.boot();
+  assert.equal(h.requests.length,1);assert.equal(h.requests[0].options.headers['X-Google-ID-Token'],'cookie-session');
+  assert.equal(h.navigation.length,0);assert.equal(h.profiles.length,0);assert.equal(h.logins.length,1);
+  assert.match(h.logins[0],/PAR-HTTP-401/);assert.equal(h.storage.get('parent_line_account_return'),'school-a');
+ }
+ for(const [variant,code] of [[{status:403},'PAR-HTTP-403'],[{status:503},'PAR-HTTP-503'],[{profile:null},'PAR-RESPONSE'],[{profile:{...parent,role:'unassigned'}},'PAR-ROLE'],[{profile:{...parent,schoolId:'school-b'}},'PAR-SCHOOL'],[{profile:{...parent,authProvider:'line'}},'PAR-PROVIDER']]){
+  const h=fixture(variant);await h.boot();assert.equal(h.navigation.length,0);assert.equal(h.requests.length,1);assert.ok(h.logins[0].includes(code));
+ }
 });
 
 test("an unpaired LINE account, unapproved Gmail, other role or school cannot turn a parent return into a student registration",async()=>{

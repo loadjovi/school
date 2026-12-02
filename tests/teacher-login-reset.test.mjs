@@ -112,3 +112,13 @@ test('the reset page is a mobile-friendly public recovery page with no student f
   assert.match(html,/id=["']loginResetRetry["']/);assert.match(html,/login-reset\.js/);
   assert.doesNotMatch(html,/id=["']rName["']|id=["']rConsent["']|送出綁定申請|accounts\.google\.com|access\.line\.me/);
 });
+
+test('an explicit parent recovery resumes the verified parent screen without preserving credentials or a redirect URL',async()=>{
+ const h=fixture({search:'?schoolId=school-a&account=parent&returnTo=https://evil.invalid'});await settle();
+ assert.deepEqual(h.navigation,['/?parentLineAccount=school-a']);assert.equal(h.calls.length,2);
+ for(const key of keys)assert.equal(h.storage.has(key),false);
+ assert.equal(h.storage.get('practice_draft'),'preserve-practice');
+ for(const search of ['?schoolId=school-a&account=parent&account=parent','?schoolId=school-a&account=teacher','?account=parent']){
+  const bad=fixture({search});await settle();assert.doesNotMatch(bad.navigation[0],/parentLineAccount/);
+ }
+});
