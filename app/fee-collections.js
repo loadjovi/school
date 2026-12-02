@@ -20,7 +20,9 @@ const state={me:null,projects:[],templates:[],activities:[],line:null,busy:false
 function headers(){
   const token=sessionStorage.getItem("google_id_token")||"",school=sessionStorage.getItem("school_context_id")||"",role=sessionStorage.getItem("role_context")||"";
   const credential=parentAccountSchool&&(!token||["cookie-session","line-session"].includes(token))?"cookie-session":token;
-  return {"Content-Type":"application/json",...(credential&&(parentAccountSchool||credential!=="cookie-session")?{"X-Google-ID-Token":credential}:{}),...(school?{"X-School-Id":school}:{}),...(role?{"X-Role-Context":role}:{})};
+  // Keep the chosen provider in embedded teacher account reads too. Omitting
+  // cookie-session permits an expired Google session to fall back to LINE.
+  return {"Content-Type":"application/json",...(credential?{"X-Google-ID-Token":credential}:{}),...(school?{"X-School-Id":school}:{}),...(role?{"X-Role-Context":role}:{})};
 }
 async function api(path,options={}){
   const response=await fetch(`/api/${path}`,{...options,credentials:"same-origin",cache:"no-store",headers:{...headers(),...(options.headers||{})}}),data=await response.json().catch(()=>({}));
@@ -186,6 +188,13 @@ async function load(){
     if(parentAccountSchool){
       const link=document.createElement('a');link.className='button secondary';link.textContent='返回原 Gmail 登入';
       link.href='/?'+new URLSearchParams({parentLineAccount:parentAccountSchool,openExternalBrowser:'1'});$('status').append(document.createElement('br'),link);
+    }else if(teacherEmbedded){
+      const schoolId=new URLSearchParams(location.search).get('schoolId')||'';
+      if(error.status)showStatus('目前無法確認老師登入，請返回登入頁重試。（檢查碼：TCH-HTTP-'+error.status+'）','error');
+      if(/^[a-z0-9-]{2,60}$/.test(schoolId)){
+        const link=document.createElement('a');link.className='button secondary';link.textContent='返回老師登入';link.target='_top';
+        link.href='/?'+new URLSearchParams({teacherLineAccount:schoolId,openExternalBrowser:'1'});$('status').append(document.createElement('br'),link);
+      }
     }
     if($("projects"))$("projects").innerHTML="";
   }}

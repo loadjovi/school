@@ -264,11 +264,11 @@ test('the embedded teacher account reads the pending Gmail pair, confirms explic
  assert.deepEqual(calls.findLast(call=>call.url.includes('/tenant-login/')).body,{mode:'link',returnTo:'teacher-account'});assert.equal(calls.at(-1).url,'/api/me');assert.equal(storage.get('teacher_line_account_return'),'school-a');assert.equal(navigation.length,1);
 });
 
-function standaloneFixture({parentReturn=false}={}){
+function standaloneFixture({parentReturn=false,teacherReturn=false}={}){
  const elements=Object.fromEntries(['siteName','roleTitle','roleIntro','status','lineBinding'].map(id=>{const node=new Element();node.connected=true;return [id,node]}));
  const events={},calls=[],navigation=[],storage=new Map([['school_context_id','school-a'],['role_context','parent'],['google_id_token','token-a']]);
  let account={...unbound},profile={authProvider:'google',role:'parent',schoolId:'school-a',identityId:'parent-sub',email:'parent@example.test',systemName:'甲校',capabilities:{lineAccount:true}},override;
- const scope={document:{documentElement:{hasAttribute:()=>true},visibilityState:'visible',getElementById:id=>elements[id]||null,createElement:tag=>new Element(tag),addEventListener(){}},window:{addEventListener:(type,fn)=>events[type]=fn,removeEventListener:(type,fn)=>{if(events[type]===fn)delete events[type]}},location:{hash:'',search:parentReturn?'?parentLineAccount=school-a&line_link=confirm':'',pathname:'/line-account.html',assign:url=>navigation.push(url)},history:{replaceState(){}},sessionStorage:{getItem:key=>storage.get(key)||'',setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},URLSearchParams,URL,navigator:{userAgent:'Test'},console,
+ const scope={document:{body:{classList:{add(){}}},documentElement:{hasAttribute:()=>true},visibilityState:'visible',getElementById:id=>elements[id]||null,createElement:tag=>new Element(tag),addEventListener(){}},window:{addEventListener:(type,fn)=>events[type]=fn,removeEventListener:(type,fn)=>{if(events[type]===fn)delete events[type]}},location:{hash:'',search:parentReturn?'?parentLineAccount=school-a&line_link=confirm':teacherReturn?'?embedded=teacher&schoolId=school-a':'',pathname:'/line-account.html',assign:url=>navigation.push(url)},history:{replaceState(){}},sessionStorage:{getItem:key=>storage.get(key)||'',setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},URLSearchParams,URL,navigator:{userAgent:'Test'},console,
   fetch:async(url,options)=>{calls.push({url,method:options?.method||'GET',headers:options?.headers});const custom=await override?.(url,options);return {ok:true,json:async()=>custom??(url==='/api/me'?profile:account)}}};
  const feeSource=readFileSync(new URL('../app/fee-collections.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('if(!legacyLineEntry)load();','this.standaloneLoad=load;');
  runInNewContext(source+'\n'+feeSource,scope);
@@ -314,6 +314,29 @@ test('a new mobile parent account tab explicitly selects its Gmail cookie for ev
  const line=standaloneFixture();line.storage.set('google_id_token','line-session');
  line.setProfile({role:'parent',authProvider:'line',schoolId:'school-a',capabilities:{lineAccount:true}});
  await line.scope.standaloneLoad();assert.equal(line.calls[0].headers['X-Google-ID-Token'],'line-session');
+});
+
+test('an embedded teacher account retains the selected Google cookie on every read while explicit LINE teachers keep LINE',async()=>{
+ for(const [token,provider] of [['cookie-session','google'],['line-session','line']]){
+  const h=standaloneFixture({teacherReturn:true});h.storage.set('google_id_token',token);h.storage.set('role_context','teacher');
+  h.setProfile({authProvider:provider,role:'privateTeacher',schoolId:'school-a',identityId:'teacher-sub',email:'teacher@example.test',capabilities:{lineAccount:true}});
+  await h.scope.standaloneLoad();
+  assert.deepEqual(h.calls.map(call=>call.url),['/api/me','/api/line/school-account']);
+  assert.equal(h.calls.every(call=>call.headers['X-Google-ID-Token']===token),true);
+  assert.equal(h.calls.every(call=>call.headers['X-Role-Context']==='teacher'),true);
+  assert.equal(h.calls.every(call=>call.method==='GET'),true);assert.equal(h.navigation.length,0);
+ }
+});
+
+test('an expired embedded teacher session stops with a check code and a top-level teacher login link',async()=>{
+ const h=standaloneFixture({teacherReturn:true});h.storage.set('google_id_token','cookie-session');h.storage.set('role_context','teacher');
+ h.scope.fetch=async(url,options)=>{h.calls.push({url,headers:options.headers});return {ok:false,status:401,json:async()=>({error:'Unauthorized'})}};
+ await h.scope.standaloneLoad();
+ assert.equal(h.calls.length,1);assert.equal(h.calls[0].headers['X-Google-ID-Token'],'cookie-session');
+ assert.match(h.elements.status.textContent,/TCH-HTTP-401/);assert.equal(h.navigation.length,0);
+ const link=nodes(h.elements.status).find(node=>node.tag==='a');assert.ok(link);assert.equal(link.target,'_top');
+ const url=new URL(link.href,'https://school.example.test');assert.equal(url.searchParams.get('teacherLineAccount'),'school-a');
+ assert.equal(url.searchParams.get('openExternalBrowser'),'1');assert.equal(h.elements.lineBinding.textContent,'');
 });
 
 test('a Gmail parent starts the dedicated parent OAuth path without requesting student identifiers',async()=>{

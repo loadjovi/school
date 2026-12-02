@@ -24,8 +24,22 @@ test("teacher callback restores a Gmail cookie in a new tab and forces only the 
   assert.equal(h.logins.length,0);assert.deepEqual(h.profiles,[teacher]);assert.equal(h.requests.length,1);
   const {options}=h.requests[0];assert.equal(options.credentials,"same-origin");assert.equal(options.cache,"no-store");
   assert.equal(options.headers["X-School-Id"],"school-a");assert.equal(options.headers["X-Role-Context"],"teacher");
-  assert.equal(options.headers["X-Google-ID-Token"],token==="verified-google-token"?token:undefined);
+  assert.equal(options.headers["X-Google-ID-Token"],token==="verified-google-token"?token:"cookie-session");
   assert.equal(h.storage.get("role_context"),"teacher");assert.equal(h.storage.get("google_id_token"),token==="verified-google-token"?token:"cookie-session");
+ }
+});
+
+test("an expired Gmail return cannot fall back to an existing LINE teacher session or automatically retry login",async()=>{
+ for(const token of ["","cookie-session","line-session"]){
+  const h=fixture({token});
+  h.scope.fetch=async(url,options)=>{
+   h.requests.push({url,options});
+   const googleOnly=options.headers["X-Google-ID-Token"]==="cookie-session";
+   return {ok:!googleOnly,status:googleOnly?401:200,json:async()=>({...teacher,authProvider:"line"})};
+  };
+  await h.boot();
+  assert.equal(h.requests.length,1);assert.equal(h.profiles.length,0);assert.equal(h.logins.length,1);
+  assert.match(h.logins[0],/TCH-HTTP-401/);assert.doesNotMatch(h.logins[0],/TCH-PROVIDER/);
  }
 });
 

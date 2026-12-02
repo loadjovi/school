@@ -23,8 +23,16 @@ function loginFixture({search='',embedded=false,pending=[],userAgent='Chrome'}={
   loadProfile:async profile=>profiles.push(profile),paidActivityEntry:()=>null};
  context.google=context.window.google;
  runInNewContext(entrySource+'\n'+lineLoginSource+'\n'+loginSource,context);
- return {context,state,storage,nodes,requests,initializations,buttons,intervals,profiles,logins,navigation,login:()=>context.renderLogin(),tick:()=>{for(const fn of [...intervals])if(fn)fn()}};
+ return {context,state,storage,nodes,requests,initializations,buttons,intervals,profiles,logins,navigation,login:message=>context.renderLogin(message),tick:()=>{for(const fn of [...intervals])if(fn)fn()}};
 }
+
+test('the teacher login error offers scoped recovery that continues the original Gmail teacher binding',async()=>{
+ const h=loginFixture({search:'?teacherLineAccount=school-a',embedded:true});await h.login('登入已失效');
+ const link=h.nodes.app.innerHTML.match(/href="([^"]*login-reset[^\"]*)"/);assert.ok(link);
+ const url=new URL(link[1].replaceAll('&amp;','&'),'https://school.example.test');
+ assert.equal(url.searchParams.get('account'),'teacher');assert.equal(url.searchParams.get('schoolId'),'school-a');
+ assert.match(h.nodes.app.innerHTML,/使用原 Gmail 繼續老師 LINE 綁定/);assert.equal(h.requests.length,0);
+});
 
 test('a teacher recovery screen offers explicit LINE login alongside first-time Gmail pairing and only clears old intents before valid login navigation',async()=>{
  const h=loginFixture({search:'?teacherLineAccount=school-a&line_error=authorization',embedded:true,pending:[['teacher_line_account_return','school-a'],['parent_line_account_return','school-b'],['line_staff_entry','old-staff-menu']]});

@@ -62,7 +62,7 @@ test('a Google-origin teacher callback selects its fresh cookie instead of an ex
   await h.boot();
   assert.equal(h.state.me.authProvider,'google');assert.equal(h.state.me.identityId,cookieTeacher.sub);assert.equal(h.state.me.email,cookieTeacher.email);assert.equal(h.state.me.role,'ensembleTeacher');assert.equal(h.state.page,'teacherHome');assert.equal(h.state.me.capabilities.teacherSettings,true);assert.deepEqual(h.errors,[]);
   assert.equal(h.storage.get('google_id_token'),'cookie-session');assert.equal(h.storage.get('role_context'),'teacher');assert.deepEqual(h.server.requests.map(call=>call.path),['/api/me','/api/students']);
-  assert.equal(h.server.requests[0].headers.get('x-google-id-token'),null);assert.equal(h.server.requests[0].headers.get('x-school-id'),'school-a');assert.equal(h.server.requests[0].headers.get('x-role-context'),'teacher');
+  assert.equal(h.server.requests[0].headers.get('x-google-id-token'),'cookie-session');assert.equal(h.server.requests[0].headers.get('x-school-id'),'school-a');assert.equal(h.server.requests[0].headers.get('x-role-context'),'teacher');
   assert.ok(h.server.verified.length>0);assert.equal(h.server.verified.every(value=>value==='correct-google-cookie'),true);assert.equal(h.server.lineReads(),0);assert.equal(h.renders.at(-1),'teacherHome');
  }
 });
@@ -92,7 +92,9 @@ test('a newly verified popup credential remains authoritative over a saved Googl
 test('the callback flag selects a credential source only and cannot authorize another cookie identity or another school',async()=>{
  for(const options of [{server:serverFixture({cookieToken:'another-valid-raw'})},{server:serverFixture({cookieToken:'expired-cookie'})},{search:'?google_redirect=1&teacherLineAccount=school-b&line_link=confirm'}]){
   const h=browserFixture(options);await h.boot();assert.equal(h.state.me,null);assert.equal(h.errors.length,1);assert.match(h.errors[0],/Gmail/);assert.notEqual(h.state.page,'teacherHome');
-  assert.equal(h.server.requests[0].headers.get('x-google-id-token'),null);assert.equal(h.server.requests.some(call=>call.path==='/api/students'),false);
+  assert.equal(h.server.requests[0].headers.get('x-google-id-token'),'cookie-session');assert.equal(h.server.requests.some(call=>call.path==='/api/students'),false);
+  assert.equal(h.server.lineReads(),0,'an invalid Gmail return cannot borrow a valid LINE teacher pairing');
+  if(options.server&&h.server.verified.includes('expired-cookie'))assert.match(h.errors[0],/TCH-HTTP-401/);
  }
 });
 

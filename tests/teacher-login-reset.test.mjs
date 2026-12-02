@@ -122,3 +122,13 @@ test('an explicit parent recovery resumes the verified parent screen without pre
   const bad=fixture({search});await settle();assert.doesNotMatch(bad.navigation[0],/parentLineAccount/);
  }
 });
+
+test('teacher login recovery retains only its fixed school and teacher destination after clearing both browser sessions',async()=>{
+ const h=fixture({search:'?schoolId=school-a&account=teacher&returnTo=https://evil.invalid'});await settle();
+ assert.deepEqual(h.navigation,['/?teacherLineAccount=school-a']);assert.equal(h.calls.length,2);
+ for(const key of keys)assert.equal(h.storage.has(key),false);
+ assert.equal(h.storage.get('practice_draft'),'preserve-practice');
+ for(const search of ['?schoolId=school-a&account=teacher&account=parent','?schoolId=school-a&account=teacher&account=teacher','?account=teacher']){
+  const bad=fixture({search});await settle();assert.doesNotMatch(bad.navigation[0],/teacherLineAccount/);
+ }
+});
