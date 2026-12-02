@@ -16,24 +16,87 @@ const students=[
 ];
 
 function harness({role="admin",master=[],groupName="A",type="ensemble"}={}){
- const nodes=[],calls=[],toasts=[],values=new Map(),session=new Map([["school_context_id","school-a"],["role_context","schoolAdmin"]]);let epoch=0;
+ const nodes=[],calls=[],toasts=[],timers=[],values=new Map(),session=new Map([["school_context_id","school-a"],["role_context","schoolAdmin"]]);let epoch=0,htmlWrites=0;
  const target={prepend(node){node.parentElement=this;if(!nodes.includes(node))nodes.push(node)}};
  const state={token:"current-token",page:"admin",adminWorkspaceSection:"attendance",adminAttendanceWorkspaceTask:"regular",
   me:{role,email:"dual-role@example.test",schoolId:"school-a",capabilities:{teacherSettings:true,ensemble:true}},master,
   students:[{studentId:"mapped-only",name:"老師原有對應學生"}],
   adminAttendanceAssist:{date:"2026-11-24",type,groupName,section:"小提一部",data:null,loading:false,error:""}};
  let respond=(url,options)=>url==="/api/student-master"?{items:students}:options.method==="POST"?{ok:true}:{items:[],recordedBy:"Roy Lin",recordedByRole:"admin"};
- const scope={state,render(){},esc:String,toast:message=>toasts.push(message),confirm:()=>true,setTimeout:()=>1,
+ const scope={state,render(){},esc:String,toast:message=>toasts.push(message),confirm:()=>true,setTimeout:fn=>timers.push(fn),
   sessionStorage:{getItem:key=>session.get(key)||null},
   apiReadScope:()=>JSON.stringify([epoch,state.token,state.me?.email,state.me?.role,state.me?.schoolId,session.get("school_context_id")]),
   api:async(url,options={})=>{calls.push({url,options});if(options.method&&options.method!=="GET")epoch++;return respond(url,options)},
   document:{querySelector:selector=>[".main","#schoolAdminWorkspace .aw-attendance-assist-slot"].includes(selector)?target:null,
-   getElementById:id=>values.get(id)||nodes.find(node=>node.id===id)||null,createElement:()=>({id:"",innerHTML:"",parentElement:null})}
+   getElementById:id=>values.get(id)||nodes.find(node=>node.id===id)||null,createElement:()=>({id:"",_html:"",get innerHTML(){return this._html},set innerHTML(value){this._html=value;htmlWrites++},parentElement:null})}
  };
- scope.window=scope;runInNewContext(source,scope);scope.mountAdminAttendanceAssist();
+ scope.window=scope;runInNewContext(source,scope);
  return {scope,state,calls,toasts,values,session,get html(){return nodes.find(node=>node.id==="adminAttendanceAssistRoot")?.innerHTML||""},
+  get htmlWrites(){return htmlWrites},start:()=>timers.shift()?.(),mount:()=>scope.mountAdminAttendanceAssist(),reloadRoster:()=>scope.adminAssistReloadRoster(),
   respond:fn=>{respond=fn},bumpEpoch:()=>epoch++,load:()=>scope.adminAssistLoad(),save:()=>scope.adminAssistSave(),change:(field,value)=>scope.adminAssistChange(field,value)};
 }
+
+test("a deferred module mounts and fills options when the attendance workspace is already open",async()=>{
+ const h=harness({type:"section"});h.start();await settle();
+ assert.match(h.html,/幹部代點名/);assert.match(h.html,/<option value="A" selected>A團/);
+ assert.equal(h.calls.length,1);assert.equal(h.calls[0].url,"/api/student-master");
+});
+
+test("the mobile class selectors populate after a delayed full roster read without re-entering the page",async()=>{
+ const h=harness({type:"section",master:[{...students[0],groupName:"舊學校",section:"舊分部"}]}),pending=deferred();
+ h.respond(()=>pending.promise);h.mount();
+ assert.match(h.html,/正在讀取學生名單/);assert.match(h.html,/onchange="adminAssistChange\('groupName',this.value\)" disabled/);
+ assert.match(h.html,/<option value="" selected disabled>正在載入名單/);assert.doesNotMatch(h.html,/舊學校|舊分部/);
+ for(let i=0;i<5;i++)h.mount();
+ assert.equal(h.calls.length,1,"repeated workspace mounts share the initial roster read");
+ h.state.master=students;h.mount();assert.match(h.html,/正在讀取學生名單/);
+ pending.resolve({items:students});await settle();
+ assert.match(h.html,/<option value="A" selected>A團/);assert.match(h.html,/<option value="小提一部" selected>/);
+ assert.doesNotMatch(h.html,/正在讀取學生名單|onchange="adminAssistChange\('groupName',this.value\)" disabled/);
+ assert.equal(h.calls[0].options.cache,"no-store");assert.equal(h.calls.length,1,"opening the editor must not read or save attendance");
+ assert.doesNotMatch(h.html,/admAtt_a-unbound/);
+});
+
+test("failed, malformed and empty selector rosters have a usable retry and never auto-loop",async()=>{
+ for(const response of [null,{wrong:[]},{items:[]},Error("HTTP 503")]){
+  const h=harness({type:"section"});h.respond(()=>{if(response instanceof Error)throw response;return response});h.mount();await settle();
+  assert.match(h.html,/重新讀取學生名單/);assert.match(h.html,/onchange="adminAssistChange\('groupName',this.value\)" disabled/);
+  assert.doesNotMatch(h.html,/正在讀取學生名單|目前條件沒有學生資料/);
+  h.mount();h.mount();assert.equal(h.calls.length,1);
+  h.respond(()=>({items:students}));await h.reloadRoster();
+  assert.match(h.html,/<option value="A" selected>A團/);assert.match(h.html,/<option value="小提一部" selected>/);
+  assert.doesNotMatch(h.html,/HTTP 503|格式不完整|重新讀取學生名單/);
+  assert.equal(h.calls.length,2);assert.equal(h.calls.filter(c=>c.options.method==="POST").length,0);
+ }
+});
+
+test("school and identity changes reload selector options and reject late startup rosters",async()=>{
+ for(const identityChange of [false,true]){
+  const h=harness({type:"section"}),old=deferred();h.respond(()=>old.promise);h.mount();
+  h.state.me={...h.state.me,schoolId:identityChange?"school-a":"school-b",email:identityChange?"new-admin@example.test":h.state.me.email};
+  if(!identityChange)h.session.set("school_context_id","school-b");
+  h.respond(()=>({items:[{studentId:"new",name:"新學生",groupName:"B",section:"新分部"}]}));h.mount();await settle();
+  assert.match(h.html,/<option value="B" selected>B團/);assert.match(h.html,/新分部/);
+  old.resolve({items:students});await settle();
+  assert.doesNotMatch(h.html,/<option value="A"|小提一部/);assert.match(h.html,/新分部/);assert.equal(h.calls.length,2);
+ }
+});
+
+test("selector reads invalidated by a write are retryable and never publish old options",async()=>{
+ const h=harness({type:"section"}),pending=deferred();h.respond(()=>pending.promise);h.mount();h.bumpEpoch();
+ pending.resolve({items:students});await settle();
+ assert.match(h.html,/資料已更新.*重新讀取/);assert.doesNotMatch(h.html,/<option value="A"/);
+ h.respond(()=>({items:students}));await h.reloadRoster();assert.match(h.html,/<option value="A" selected>/);
+});
+
+test("stable workspace mounts preserve unsaved attendance selections",async()=>{
+ const h=harness({type:"section"});h.mount();await settle();await h.load();
+ h.values.set("admAtt_a-unbound",{value:"leave"});const before=h.htmlWrites;
+ h.state.master=[];h.mount();h.mount();
+ assert.equal(h.htmlWrites,before,"organizing the workspace must not rebuild an active editor");
+ await h.save();const write=h.calls.find(call=>call.options.method==="POST");
+ assert.equal(JSON.parse(write.options.body).items[0].status,"leave");
+});
 
 test("admin with teaching capabilities and empty startup master loads the full current A/B roster, including unmapped students",async()=>{
  for(const groupName of ["A","B"]){
@@ -142,10 +205,10 @@ test("switching school during a save never refreshes or mutates the new school's
  const h=harness(),write=deferred();await h.load();h.respond((url,options)=>options.method==="POST"?write.promise:url==="/api/student-master"?{items:students}:{items:[]});
  const saving=h.save(),before=h.calls.length;
  h.state.me={...h.state.me,schoolId:"school-b"};h.session.set("school_context_id","school-b");h.scope.mountAdminAttendanceAssist();
- write.resolve({ok:true});await saving;assert.equal(h.calls.length,before);assert.equal(h.state.adminAttendanceAssist.data,null);assert.equal(h.state.adminAttendanceAssist.saving,false);assert.doesNotMatch(h.html,/admAtt_a-unbound|Roy Lin/);
+ write.resolve({ok:true});await saving;assert.equal(h.calls.length,before+1,"switching school reads its selector roster only");assert.equal(h.calls.at(-1).url,"/api/student-master");assert.equal(h.state.adminAttendanceAssist.data,null);assert.equal(h.state.adminAttendanceAssist.saving,false);assert.doesNotMatch(h.html,/admAtt_a-unbound|Roy Lin/);
 });
 
 test("ordinary teacher role cannot invoke administrator master loading or proxy writes",async()=>{
- const h=harness({role:"teacher",master:students});await h.load();await h.save();h.change("groupName","B");
+ const h=harness({role:"teacher",master:students});h.mount();await h.reloadRoster();await h.load();await h.save();h.change("groupName","B");
  assert.equal(h.calls.length,0);assert.equal(h.html,"");assert.equal(h.state.adminAttendanceAssist.groupName,"A");
 });

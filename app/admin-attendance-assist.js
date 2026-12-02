@@ -18,10 +18,12 @@
     return JSON.stringify([a.type,a.date,a.type==="comprehensive"?"":a.groupName,a.type==="section"?a.section:""]);
   };
   let assistScope=scopeKey(),verifiedMaster=null,loadedSelection="",loadSequence=0,draftStatuses=null;
+  let masterAttempted=false,masterLoading=false,masterError="",masterSequence=0;
   function syncScope(){
     const scope=scopeKey();
     if(scope!==assistScope){
-      assistScope=scope;verifiedMaster=[];loadedSelection="";draftStatuses=null;loadSequence++;
+      assistScope=scope;verifiedMaster=null;loadedSelection="";draftStatuses=null;loadSequence++;
+      masterAttempted=false;masterLoading=false;masterError="";masterSequence++;
       Object.assign(state.adminAttendanceAssist,{data:null,loading:false,saving:false,error:""});
     }
     return scope;
@@ -33,7 +35,7 @@
 
   function masters(){
     syncScope();
-    return (verifiedMaster??state.master??[]).filter(s=>String(s.status||"active")!=="inactive");
+    return (verifiedMaster||[]).filter(s=>String(s.status||"active")!=="inactive");
   }
   function groupsForType(){
     const a=state.adminAttendanceAssist;
@@ -72,6 +74,33 @@
     return t==="comprehensive"?"/api/comprehensive-attendance":t==="ensemble"?"/api/ensemble-attendance":"/api/section-attendance";
   }
 
+  // Populate native mobile selects before the user chooses a class. The shared
+  // startup master may arrive after this card mounts (or belong to an old role).
+  window.adminAssistReloadRoster=async function(){
+    if(state.me?.role!=="admin")return;
+    const scope=syncScope(),a=state.adminAttendanceAssist;
+    if(masterLoading||a.loading||a.saving)return;
+    const requestScope=readScope(),sequence=++masterSequence;
+    const ownsLoad=()=>state.me?.role==="admin"&&scopeKey()===scope&&sequence===masterSequence;
+    const current=()=>ownsLoad()&&readScope()===requestScope;
+    masterAttempted=true;masterLoading=true;masterError="";
+    verifiedMaster=null;a.data=null;a.error="";loadedSelection="";draftStatuses=null;loadSequence++;
+    mount();
+    try{
+      const master=await api("/api/student-master",{cache:"no-store"});
+      if(!current())return;
+      if(!Array.isArray(master?.items))throw new Error("學生名單格式不完整");
+      verifiedMaster=master.items;
+    }catch(e){
+      if(current())masterError="學生名單載入失敗，請重新讀取。"+(e.message||String(e));
+    }finally{
+      if(ownsLoad()){
+        if(readScope()!==requestScope)masterError="資料已更新，請重新讀取學生名單。";
+        masterLoading=false;mount();
+      }
+    }
+  };
+
   window.adminAssistChange=function(field,value){
     if(!["type","date","groupName","section"].includes(field)||state.me?.role!=="admin"||state.adminAttendanceAssist.saving)return;
     syncScope();loadSequence++;loadedSelection="";draftStatuses=null;
@@ -85,6 +114,7 @@
     let selected=selectionKey();
     const ownsLoad=()=>state.me?.role==="admin"&&scopeKey()===scope&&sequence===loadSequence&&selectionKey()===selected;
     const current=()=>ownsLoad()&&readScope()===requestScope;
+    masterSequence++;masterAttempted=true;masterLoading=false;masterError="";
     a.loading=true;a.error="";a.data=null;loadedSelection="";draftStatuses=null;mount();
     try{
       // Attendance reads contain saved marks, not the full class. In particular,
@@ -160,6 +190,14 @@
       ? `<div class="notice" style="margin-top:10px">目前已有點名：<b>${esc(data.recordedBy)}</b>${data.recordedByRole==="admin"?"（行政協助）":""}</div>`
       : "";
     const error=a.error?`<div class="error" style="margin-top:10px">${esc(a.error)}</div>`:"";
+    const optionsLoading=masterLoading||((!masterAttempted||a.loading)&&verifiedMaster===null);
+    const optionHint=optionsLoading?"正在載入名單…":verifiedMaster===null?"請重新讀取名單":"目前沒有可選項目";
+    const emptyOption=`<option value="" selected disabled>${optionHint}</option>`;
+    const rosterNotice=optionsLoading
+      ? '<div class="notice" role="status" aria-live="polite">正在讀取學生名單，完成後即可選擇團別與分部。</div>'
+      : masterError||verifiedMaster===null||!masters().length
+        ? `<div class="notice" role="status">${esc(masterError||(verifiedMaster===null?"學生名單尚未載入。":"目前沒有在團學生，請確認學生名單。"))}<button type="button" class="secondary" onclick="adminAssistReloadRoster()" ${a.loading||a.saving?"disabled":""}>重新讀取學生名單</button></div>`
+        : "";
     const mergeNotice=data?.merges?.length?`<div class="notice" style="margin-top:10px">🎼 今日併班：${data.merges.map(x=>esc(x.sourceSection)).join("、")} 併入 ${esc(a.section)}。本名單包含兩個分部，工時按一堂認列。</div>`:"";
     const listHtml=data&&list.length
       ? `<div style="margin-top:12px"><b>${esc(typeText[a.type])}學生｜${list.length} 人</b>
@@ -175,6 +213,7 @@
       <span class="aw-attendance-kicker">一般課程</span><h2>📋 幹部代點名</h2>
       <div class="aw-attendance-steps" aria-label="一般課程代點名三步驟"><span><b>1</b>選課程</span><span><b>2</b>載入學生</span><span><b>3</b>儲存完成</span></div>
       <div class="notice">老師臨時無法操作時，幹部可代為點名。儲存後會直接同步至老師端，不會產生第二份紀錄。</div>
+      ${rosterNotice}
       <label>課程類型</label>
       <select onchange="adminAssistChange('type',this.value)" ${a.saving?"disabled":""}>
         <option value="section" ${a.type==="section"?"selected":""}>分部課</option>
@@ -182,9 +221,9 @@
         <option value="comprehensive" ${a.type==="comprehensive"?"selected":""}>綜合課</option>
       </select>
       <label>上課日期</label><input type="date" value="${esc(a.date)}" onchange="adminAssistChange('date',this.value)" ${a.saving?"disabled":""}>
-      ${a.type!=="comprehensive"?`<label>團別</label><select onchange="adminAssistChange('groupName',this.value)" ${a.saving?"disabled":""}>${groups.map(g=>`<option value="${esc(g)}" ${String(a.groupName)===String(g)?"selected":""}>${esc(g)}團</option>`).join("")}</select>`:""}
-      ${a.type==="section"?`<label>分部</label><select onchange="adminAssistChange('section',this.value)" ${a.saving?"disabled":""}>${sections.map(s=>`<option value="${esc(s)}" ${String(a.section)===String(s)?"selected":""}>${esc(s)}</option>`).join("")}</select>`:""}
-      <button class="secondary" style="width:100%;margin-top:10px" onclick="adminAssistLoad()" ${a.loading||a.saving?"disabled":""}>${a.loading?"⏳ 正在載入":"載入學生名單，開始點名"}</button>
+      ${a.type!=="comprehensive"?`<label>團別</label><select onchange="adminAssistChange('groupName',this.value)" ${a.saving||optionsLoading||!groups.length?"disabled":""}>${groups.length?groups.map(g=>`<option value="${esc(g)}" ${String(a.groupName)===String(g)?"selected":""}>${esc(g)}團</option>`).join(""):emptyOption}</select>`:""}
+      ${a.type==="section"?`<label>分部</label><select onchange="adminAssistChange('section',this.value)" ${a.saving||optionsLoading||!sections.length?"disabled":""}>${sections.length?sections.map(s=>`<option value="${esc(s)}" ${String(a.section)===String(s)?"selected":""}>${esc(s)}</option>`).join(""):emptyOption}</select>`:""}
+      <button class="secondary" style="width:100%;margin-top:10px" onclick="adminAssistLoad()" ${a.loading||a.saving||optionsLoading||verifiedMaster===null||!list.length?"disabled":""}>${a.loading?"⏳ 正在載入":"載入學生名單，開始點名"}</button>
       ${sectionStatus}${recorded}${mergeNotice}${error}${listHtml}
     </div>`;
   }
@@ -212,15 +251,22 @@
     const existing=document.getElementById("adminAttendanceAssistRoot");
     const changedScope=scopeKey()!==assistScope;
     syncScope();
-    if(existing?.parentElement===target&&!changedScope)return;
-    mount();
+    if(existing?.parentElement!==target||changedScope)mount();
+    if(!masterAttempted&&!state.adminAttendanceAssist.loading)void window.adminAssistReloadRoster();
   };
 
   const baseRender=render;
   render=function(){
     const r=baseRender();
-    if(state.me?.role==="admin"&&state.page==="attendance")setTimeout(mount,0);
+    if(state.me?.role==="admin"&&state.page==="attendance")setTimeout(()=>{
+      mount();if(!masterAttempted)void window.adminAssistReloadRoster();
+    },0);
     return r;
   };
-  if(state.me?.role==="admin"&&state.page==="attendance")setTimeout(mount,0);
+  // This deferred module can finish loading after the workspace is already open.
+  setTimeout(()=>{
+    if(state.me?.role==="admin"&&state.page==="attendance"){
+      mount();if(!masterAttempted)void window.adminAssistReloadRoster();
+    }else window.mountAdminAttendanceAssist();
+  },0);
 })();
