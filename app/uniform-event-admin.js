@@ -27,12 +27,14 @@ window.uniformEventAuthHeaders=adminAuthHeaders;
 function schoolUniformWorkspaceTransport(){
  const query=new URLSearchParams(location.search);
  const embeddedValues=query.getAll("embedded"),serviceValues=query.getAll("workspaceService"),schoolValues=query.getAll("workspaceSchool");
- const embedded=embeddedValues.length===1&&embeddedValues[0]==="school"&&serviceValues.length===1&&serviceValues[0]==="uniform"&&schoolValues.length===1&&!!schoolValues[0];
+ const embedded=embeddedValues.length===1&&embeddedValues[0]==="school"&&serviceValues.length===1&&["uniform","finance"].includes(serviceValues[0])&&schoolValues.length===1&&!!schoolValues[0];
  if(window.parent===window)return null;
- let operationsFrame=false;try{operationsFrame=window.frameElement?.id==="awUniformFrame"}catch{}
- const claimsUniformWorkspace=operationsFrame||serviceValues.includes("uniform")||embeddedValues.includes("school")&&!serviceValues.length;
+ let frameId;try{frameId=window.frameElement?.id}catch{}
+ const expectedService={awUniformFrame:"uniform",awFinanceServiceFrame:"finance"}[frameId];
+ const claimsUniformWorkspace=expectedService||serviceValues.some(value=>["uniform","finance"].includes(value))||embeddedValues.includes("school")&&!serviceValues.length;
  const unavailable=()=>Promise.reject(Object.assign(Error("管理工作階段尚未完成載入，請重新整理平台"),{status:503}));
  if(!embedded)return claimsUniformWorkspace?unavailable:null;
+ if(expectedService&&expectedService!==serviceValues[0])return unavailable;
  try{
   if(window.parent.location.origin===location.origin&&typeof window.parent.schoolUniformWorkspaceRequest==="function")return (path,options)=>window.parent.schoolUniformWorkspaceRequest(window,path,options);
  }catch{}
@@ -75,7 +77,10 @@ async function api(path,options={}){
   const n=data.paymentNotification;
   data.notificationStatus=n.status==="complete"&&!n.remaining&&!n.failed&&!n.unconfirmed&&(n.sent||n.alreadySent)?"sent":n.status;
  }
- if(financeWorkspace&&["POST","PATCH"].includes(options.method)&&window.parent!==window)window.parent.postMessage({type:"school-service-updated",service:"finance",schoolId:sessionStorage.getItem("school_context_id")},location.origin);
+ if(financeWorkspace&&["POST","PATCH"].includes(options.method)&&window.parent!==window){
+  const schoolId=new URLSearchParams(location.search).get("workspaceSchool");
+  window.parent.postMessage({type:"school-service-updated",service:"finance",schoolId},location.origin);
+ }
  return data;
 }
 let cachedRequests=[],cachedStock=[],cachedFamilyRegistrations=[],receivedRequestIds=new Set();

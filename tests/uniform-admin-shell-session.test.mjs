@@ -9,16 +9,16 @@ const origin='https://school.test',school='sacred-heart';
 const proxySource=workspace.slice(workspace.indexOf(' function uniformWorkspaceRequestAllowed('),workspace.indexOf(' function serviceEntryUrl('));
 
 const response=(status=200,data={ok:true})=>({ok:status>=200&&status<300,status,json:async()=>data});
-function fixture({token='verified-google-token',role='admin',frameSchool=school,frameService='uniform',fetchImpl}={}){
+function fixture({token='verified-google-token',role='admin',frameSchool=school,frameService='uniform',financeFrame=false,financeVerifier=true,fetchImpl}={}){
  const window={},storage=new Map([['google_id_token',token],['school_context_id',school],['role_context','schoolAdmin']]);
- const me={schoolId:school,role,authProvider:'google',email:'admin@example.test',identityId:'identity-a',activeContextKey:'schoolAdmin:'+school,capabilities:{financeVerifier:true}};
+ const me={schoolId:school,role,authProvider:'google',email:'admin@example.test',identityId:'identity-a',activeContextKey:'schoolAdmin:'+school,capabilities:{financeVerifier}};
  const state={me,token},calls=[],logouts=[],logins=[];
  const frameWindow={location:new URL('/uniform-event-admin.html?embedded=school&workspaceService='+frameService+'&workspaceSchool='+frameSchool,origin)};
  const frame={contentWindow:frameWindow,dataset:{workspaceScope:'admin@example.test|'+school},src:frameWindow.location.href};
  const context={window,state,URL,AbortController,setTimeout,clearTimeout,location:{origin},
   sessionStorage:{getItem:key=>storage.has(key)?storage.get(key):null,removeItem:key=>storage.delete(key)},
   scopeKey:()=>String(state.me?.email||'')+'|'+String(state.me?.schoolId||''),
-  document:{getElementById:id=>id==='awUniformFrame'?frame:null},
+  document:{getElementById:id=>id===(financeFrame?'awFinanceServiceFrame':'awUniformFrame')?frame:null},
   logout:reload=>{logouts.push(reload);state.token='';state.me=null;storage.clear()},
   renderLogin:message=>logins.push(message),
   fetch:async(url,options)=>{calls.push({url,options});return fetchImpl?fetchImpl(url,options,{state,frame,storage}):response()}
@@ -122,7 +122,7 @@ test('the child uses the shell only for the exact uniform workspace and fails cl
  const valid=runInNewContext(source+';schoolUniformWorkspaceTransport',{window,location:{origin,search:'?embedded=school&workspaceService=uniform&workspaceSchool='+school},URLSearchParams,Promise,Object,Error});
  assert.deepEqual(valid()('/api/me'),{caller:window,path:'/api/me'});
  const finance=runInNewContext(source+';schoolUniformWorkspaceTransport',{window,location:{origin,search:'?embedded=school&workspaceService=finance&workspaceSchool='+school},URLSearchParams,Promise,Object,Error});
- assert.equal(finance(),null);
+ assert.deepEqual(finance()('/api/me'),{caller:window,path:'/api/me'});
  const noParentWindow={parent:{location:{origin}}};
  const missing=runInNewContext(source+';schoolUniformWorkspaceTransport',{window:noParentWindow,location:{origin,search:'?embedded=school&workspaceService=uniform&workspaceSchool='+school},URLSearchParams,Promise,Object,Error});
  await assert.rejects(missing()('/api/me'),{status:503});
@@ -135,6 +135,27 @@ test('the child uses the shell only for the exact uniform workspace and fails cl
  await assert.rejects(frameClaim()('/api/me'),{status:503});
  const standaloneWindow={};standaloneWindow.parent=standaloneWindow;
  const standalone=runInNewContext(source+';schoolUniformWorkspaceTransport',{window:standaloneWindow,location:{origin,search:''},URLSearchParams,Promise,Object,Error});assert.equal(standalone(),null);
+});
+
+test('finance uses the parent session only in the assigned school finance frame',async()=>{
+ const setup={financeFrame:true,frameService:'finance',token:'cookie-session'};
+ const h=fixture(setup);
+ for(const path of ['/api/me','/api/students','/api/uniform-events/requests?view=payment-notifications','/api/uniform-events/parent-loans?view=procurement','/api/uniform-events/dinner-payment-account?activityId=dinner-a']){
+  await h.request(path);
+  assert.equal(h.calls.at(-1).options.headers['X-Google-ID-Token'],'cookie-session');
+ }
+ await h.request('/api/uniform-events/payment-resolution',{method:'PATCH',body:'{}'});
+ for(const path of ['/api/uniform-events/inventory','/api/uniform-events/requests?view=payment-notifications&view=payment-notifications','/api/uniform-events/dinner-payment-account']){
+  await assert.rejects(h.request(path),{status:403});
+ }
+ for(const change of [{financeVerifier:false},{frameSchool:'other-school'},{frameService:'uniform'}]){
+  const denied=fixture({...setup,...change});
+  await assert.rejects(denied.request('/api/me'),{status:403});assert.equal(denied.calls.length,0);
+ }
+ const revoked=fixture({...setup,fetchImpl:async(_path,_options,{state})=>{
+  state.me.capabilities.financeVerifier=false;return response();
+ }});
+ await assert.rejects(revoked.request('/api/me'),{status:403});
 });
 
 test('all protected modules loaded by the uniform admin use the shared request transport',()=>{
