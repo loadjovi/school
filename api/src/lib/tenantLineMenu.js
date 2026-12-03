@@ -88,9 +88,9 @@ export async function refreshTenantLineMenu(channel, account, userId = account?.
         throw new LineMenuSyncError("目前設定的幹部選單不是聖心 LAB 六宮格，請核對幹部選單 ID。");
       }
       const ordered = [...definition.areas].sort((a, b) => a.bounds?.y - b.bounds?.y || a.bounds?.x - b.bounds?.x);
-      const invalid = ["今日課程", "活動行事曆", "最新公告"].find((label, index) => {
+      const invalid = ["今日課程", "近期行程", "最新公告"].find((label, index) => {
         const action = ordered[index].action;
-        return action?.type !== "message" || action.text !== "#幹部" + label;
+        return action?.type !== "message" || action.text !== "#幹部" + label && !(index===1&&action.text==="#幹部活動行事曆");
       });
       if (invalid) throw new LineMenuSyncError(`幹部選單的「${invalid}」尚未設定為聊天室回覆，請更新幹部選單 ID。`);
       chatActionsVerified = true;

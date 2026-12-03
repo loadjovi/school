@@ -107,3 +107,29 @@ test("advanced picker accepts the new five-entry parent menu only for its approv
  assert.doesNotMatch(parentOptions.match(new RegExp('<option value="'+parentId+'"([^>]*)>'))[1],/disabled/);
  assert.match(staffOptions.match(new RegExp('<option value="'+parentId+'"([^>]*)>'))[1],/disabled/);
 });
+
+test("upcoming menu upgrade uses the selected school's existing Facebook destination and deduplicates clicks",async()=>{
+ const facebookUrl="https://www.facebook.com/school-a";let release;
+ const h=harness({reply:(path,options)=>options?.method==="POST"?new Promise(resolve=>release=resolve):({...config,facebookUrl})});
+ await h.window.loadGlobalLineMenus("school-a");assert.match(h.panel.innerHTML,/更新近期行程選單/);
+ const update=h.window.updateGlobalUpcomingMenu("school-a");await h.window.updateGlobalUpcomingMenu("school-a");
+ assert.equal(h.calls.length,2);assert.equal(h.calls[1].path,"/api/line/tenant-config/school-a/menus/apply");
+ assert.deepEqual(JSON.parse(h.calls[1].options.body),{facebookUrl});assert.equal(h.panel.dataset.saving,"true");
+ release({applied:true});await update;
+ assert.equal(h.calls.length,3);assert.match(h.panel.innerHTML,/已更新近期行程選單/);assert.equal(h.panel.dataset.saving,"false");
+ assert.equal(h.calls.some(call=>/user|student|role/.test(call.path)),false);
+});
+
+test("upcoming menu upgrade cannot mutate an unselected school or an unauthorized Global session",async()=>{
+ for(const global of [true,false]){
+  const h=harness({global,reply:()=>({...config,facebookUrl:"https://www.facebook.com/school-a"})});
+  await h.window.loadGlobalLineMenus("school-a");const before=h.calls.length;
+  await h.window.updateGlobalUpcomingMenu(global?"school-b":"school-a");assert.equal(h.calls.length,before);
+ }
+});
+
+test("a failed upcoming menu upgrade remains retryable and does not claim the LINE change succeeded",async()=>{
+ const h=harness({reply:(_path,options)=>{if(options?.method==="POST")throw Error("暫時無法連接 LINE");return {...config,facebookUrl:"https://www.facebook.com/school-a"}}});
+ await h.window.loadGlobalLineMenus("school-a");await h.window.updateGlobalUpcomingMenu("school-a");
+ assert.equal(h.panel.dataset.saving,"false");assert.match(h.alerts[0],/暫時無法連接/);assert.doesNotMatch(h.panel.innerHTML,/已更新近期行程選單/);
+});

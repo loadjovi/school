@@ -68,6 +68,7 @@ test("template assets use actual JPEG dimensions and create the intended five/si
   const parent = buildLineMenuTemplate(channel, "parent", asset, facebookUrl), staff = buildLineMenuTemplate(channel, "staff", asset, facebookUrl);
   assert.equal(parent.areas.length, 5);assert.deepEqual(parent.areas.slice(0, 3).map(area => area.action.text), ["今日課程", "最新公告", "活動行事曆"]);
   assert.equal(parent.areas[3].action.label, "開啟家長平台");assert.equal(staff.areas.length, 6);assert.equal(staff.areas[5].action.label, "活動影音");
+  assert.equal(staff.areas[1].action.label,"近期行程");assert.equal(staff.areas[1].action.text,"#幹部近期行程");
   assert.equal(new URL(parent.areas[4].action.uri).pathname, "/api/line/facebook/school-a");
   assert.equal(new URL(staff.areas[5].action.uri).origin, appOrigin);assert.equal(JSON.stringify(staff).includes("staff_portal"), false);
   assert.notEqual(parent.name, buildLineMenuTemplate({...channel, schoolId: "school-b"}, "parent", asset, facebookUrl).name);

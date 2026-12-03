@@ -65,13 +65,13 @@ export function buildLineMenuTemplate(channel, audience, asset, facebookUrl) {
   const actions = audience === "parent" ? [
     message("今日課程"), message("最新公告"), message("活動行事曆"), uri("開啟家長平台", portal), uri("活動影音", facebook)
   ] : [
-    message("今日課程", true), message("活動行事曆", true), message("最新公告", true),
+    message("今日課程", true), message("近期行程", true), message("最新公告", true),
     uri("點名管理", route("staff_attendance")), uri("待辦事項", route("staff_todos")), uri("活動影音", facebook)
   ];
   const version = createHash("sha256").update(JSON.stringify([schoolId, botUserId, appOrigin, facebookUrl, audience, asset.sha256])).digest("hex").slice(0, 16);
   return {
     size: {width: asset.width, height: asset.height}, selected: true,
-    name: `school-${schoolId}-${audience}-${LINE_MENU_TEMPLATE_VERSION}-${version}`,
+    name: `school-${schoolId}-${audience}-${audience==="staff"?"facebook-upcoming-v2":LINE_MENU_TEMPLATE_VERSION}-${version}`,
     chatBarText: audience === "parent" ? "家長功能" : "幹部功能",
     areas: bounds.map((bounds, index) => ({bounds, action: actions[index]}))
   };

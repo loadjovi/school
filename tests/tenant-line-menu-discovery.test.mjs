@@ -46,6 +46,13 @@ test("discovery uses one bounded current-bot GET and no mutation to find the exa
   assert.deepEqual(JSON.parse(JSON.stringify(h.calls[0].options)), {method: "GET", accessToken: channel.accessToken, timeoutMs: 3000});
   assert.equal(await h.discover("parent"), id("2"));
 });
+test("renamed staff upcoming menus and their legacy calendar aliases remain compatible without changing parent commands",async()=>{
+  const upcoming=menu("staff","2");upcoming.areas[1].action.text="#幹部近期行程";
+  assert.equal(await harness([upcoming]).discover(),id("2"));
+  assert.equal(await harness([menu("staff","1"),upcoming]).discover(),id("1"));
+  const parent=menu("parent","3");parent.areas[1].action.text="近期行程";
+  assert.equal(await harness([parent]).discover("parent"),"");
+});
 test("unknown or incomplete channel context never performs a lookup", async () => {
   const h = harness([menu()]);
   for (const changes of [{configured: false}, {accessToken: ""}, {schoolId: "../school-b"}, {botUserId: ""}, {appOrigin: "http://school-a.example.test"}, {appOrigin: channel.appOrigin + "/path"}]) {

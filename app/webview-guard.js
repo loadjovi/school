@@ -126,7 +126,7 @@
       "/school-access.js?v=20261027-school-followup",
       "/school-access-audit-admin.js?v=20261017-simple-records",
       "/school-admin-activity.js?v=20261025-restore",
-      "/school-access-refresh-fix.js?v=20261124-global-cleanup",
+      "/school-access-refresh-fix.js?v=20261124-global-cleanup-20261203-upcoming-menu",
       "/training-attendance.js?v=20261102-activity-boundary"
     ];
     if(["teacher","sectionTeacher","ensembleTeacher","comprehensiveTeacher","privateTeacher"].includes(role)||cap.teacherSettings)return [
@@ -146,7 +146,7 @@
     ];
     if(["unassigned","contextDenied"].includes(role))return [
       "/school-access.js?v=20261027-school-followup",
-      "/school-access-refresh-fix.js?v=20261124-global-cleanup"
+      "/school-access-refresh-fix.js?v=20261124-global-cleanup-20261203-upcoming-menu"
     ];
     if(role==="school")return ["/school-access.js?v=20261027-school-followup"];
     if(role==="parent")return [
@@ -164,7 +164,7 @@
     if(role==="globalAdmin")return [
       "/school-access.js?v=20261027-school-followup",
       "/school-access-audit-admin.js?v=20261017-simple-records",
-      "/school-access-refresh-fix.js?v=20261124-global-cleanup"
+      "/school-access-refresh-fix.js?v=20261124-global-cleanup-20261203-upcoming-menu"
     ];
     return [];
   }

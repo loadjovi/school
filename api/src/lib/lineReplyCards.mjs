@@ -43,7 +43,7 @@ const timeInfo=row=>{
   // competition awaiting the organizer's schedule. Keep their source priority.
   return {value:cut(explicit||range||"時間待公告",180),note:""};
 };
-const status=row=>clean(row.effectiveStatus)==="cancelled"?"停課":({cancelled:"已取消",rescheduled:"已改期",leave:"已請假"})[clean(row.status)]||"";
+const status=row=>({cancelled:"停課",rescheduled:"已改期"})[clean(row.effectiveStatus)]||({cancelled:"已取消",rescheduled:"已改期",leave:"已請假"})[clean(row.status)]||"";
 const clock=row=>{
   const time=clean(row.startTime),match=/^(\d{2}):(\d{2})$/u.exec(time);
   return match&&Number(match[1])<24&&Number(match[2])<60?Number(match[1])*60+Number(match[2]):1440;
@@ -59,7 +59,7 @@ function field(label,value,{prominent=false,danger=false}={}){
     text(value,{size:prominent?"lg":"sm",weight:prominent||danger?"bold":"regular",color:danger?"#A42F28":"#17324D"})
   ]};
 }
-function bubble(kind,entry,index,shown,total,{period="",unit="筆",footer=""}={}){
+function bubble(kind,entry,index,shown,total,{period="",unit="筆",footer="",name=names[kind]}={}){
   const title=cut(entry.title,140),headerDate=kind==="calendar"?(entry.date||period):period;
   const contents=[text(title,{size:"xl",weight:"bold"})];
   if(kind==="announcements"&&entry.note)contents.push(field("重要提醒",cut(entry.note,1000)));
@@ -73,7 +73,7 @@ function bubble(kind,entry,index,shown,total,{period="",unit="筆",footer=""}={}
   if(kind!=="announcements"&&entry.note)contents.push(field("提醒",cut(entry.note,kind==="today"?240:300)));
   const count=total?`第 ${index+1} / ${shown} 張 · 顯示 ${shown} / ${total} ${unit}`:"";
   return {type:"bubble",size:"mega",header:{type:"box",layout:"vertical",spacing:"xs",paddingAll:"16px",backgroundColor:colors[kind],contents:[
-    text(names[kind],{size:"md",weight:"bold",color:"#FFFFFF"}),
+    text(name,{size:"md",weight:"bold",color:"#FFFFFF"}),
     ...(headerDate?[text(cut(headerDate,120),{size:"lg",weight:"bold",color:"#FFFFFF"})]:[]),
     text(cut(entry.scope,100),{size:"sm",color:"#FFFFFF"})
   ]},body:{type:"box",layout:"vertical",paddingAll:"16px",backgroundColor:"#FFFFFF",contents:contents.filter(Boolean)},
@@ -93,14 +93,15 @@ function fallback(formatter,input,summary){
   return value;
 }
 function message(kind,input,entries,{cap,period="",empty,unit="筆",footer="",formatter,scopeLabel=""}={}){
-  const total=entries.length,label=cut(scopeLabel||scope(input),100),summary=names[kind]+(period?"｜"+period:"")+"｜"+label+"｜"+(total?`共 ${total} ${unit}`:empty);
+  const name=kind==="calendar"&&input.schoolWide?"近期行程":names[kind];
+  const total=entries.length,label=cut(scopeLabel||scope(input),100),summary=name+(period?"｜"+period:"")+"｜"+label+"｜"+(total?`共 ${total} ${unit}`:empty);
   const preview=entries.slice(0,2).map(entry=>cut(entry.title,50)+(entry.time?" "+cut(entry.time,50):"")).join("；");
   const fallbackText=fallback(formatter,input,summary);
   let shown=Math.min(total,cap);
   let contents;
   const build=()=>{
-    const cards=shown?entries.slice(0,shown).map((entry,index)=>bubble(kind,entry,index,shown,total,{period,unit,footer})):
-      [bubble(kind,{title:empty,scope:label},0,0,0,{period,unit,footer})];
+    const cards=shown?entries.slice(0,shown).map((entry,index)=>bubble(kind,entry,index,shown,total,{period,unit,footer,name})):
+      [bubble(kind,{title:empty,scope:label},0,0,0,{period,unit,footer,name})];
     return cards.length===1?cards[0]:{type:"carousel",contents:cards};
   };
   contents=build();
@@ -143,13 +144,15 @@ function eventEntries(input,unique){
   return unique(records(input.events)).map(row=>{
     const time=timeInfo(row);
     return {title:clean(row.title)||"團隊活動",date:dateRange(row),time:time.value,timeNote:time.note,
-      scope:scope(input),group:input.schoolWide?group(row.targetGroups):"",location:clean(row.location),status:status(row),note:clean(row.note)};
+      scope:!input.schoolWide&&Array.isArray(row.studentNames)&&row.studentNames.length?cut(row.studentNames.join("、"),100)+"｜"+group(row.targetGroups):scope(input),
+      group:input.schoolWide?group(row.targetGroups):"",location:clean(row.location),status:status(row),note:clean(row.note)};
   });
 }
 export function buildActivityCalendarCards(input={}){
   const normalized={...input,events:records(input.events),groups:Array.isArray(input.groups)?input.groups:[]},entries=eventEntries(normalized,uniqueActivityEvents);
-  return message("calendar",normalized,entries,{cap:8,period:day(input.fromDate)+"～"+day(input.toDate),
-    empty:"未來 30 天沒有已安排的活動",footer:"查詢區間："+day(input.fromDate)+"～"+day(input.toDate)+"\n依日期排列，查詢未來 30 天活動。",formatter:formatLineActivityCalendar});
+  const courses=input.includesRegularCourses&&!input.schoolWide;
+  return message("calendar",normalized,entries,{cap:courses?12:8,period:day(input.fromDate)+"～"+day(input.toDate),
+    empty:courses?"未來 30 天沒有已安排的課程或活動":"未來 30 天沒有已安排的活動",footer:"查詢區間："+day(input.fromDate)+"～"+day(input.toDate)+"\n依日期排列，查詢未來 30 天"+(courses?"一般課程與活動。":"活動。"),formatter:formatLineActivityCalendar});
 }
 
 export function buildLatestAnnouncementCards(input={}){

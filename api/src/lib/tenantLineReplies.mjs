@@ -7,6 +7,7 @@ import {formatLineTodayCourses, isTodayCoursesCommand, uniquePrivateLessons} fro
 import {formatLineActivityCalendar, isActivityCalendarCommand, uniqueActivityEvents} from "./lineActivityCalendarFormat.mjs";
 import {formatLineLatestAnnouncements, isLatestAnnouncementsCommand, isImportantAnnouncement, uniqueAnnouncementEvents} from "./lineLatestAnnouncementsFormat.mjs";
 import {buildTodayCourseCards,buildActivityCalendarCards,buildLatestAnnouncementCards} from "./lineReplyCards.mjs";
+import {parentCalendarCourses} from "./lineParentCalendarCourses.mjs";
 
 const taipeiDate = date => new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit"
@@ -22,7 +23,7 @@ export function tenantLineReplyKind(text) {
 export function tenantLineStaffReplyKind(text) {
   const command = String(text || "").trim();
   if (command === "#幹部今日課程") return "today";
-  if (command === "#幹部活動行事曆") return "calendar";
+  if (["#幹部近期行程","#幹部活動行事曆"].includes(command)) return "calendar";
   if (command === "#幹部最新公告") return "announcements";
   return "";
 }
@@ -75,11 +76,14 @@ export async function tenantLineParentReply(kind, schoolId, account, now = new D
   }
   const days = kind === "calendar" ? 30 : 90;
   const toDate = taipeiDate(new Date(now.getTime() + days * 86400000));
-  const rows = await Promise.all(students.map(student => calendarEventsForStudent(schoolId, date, toDate, student)));
+  const [rows,courses] = await Promise.all([
+    Promise.all(students.map(student => calendarEventsForStudent(schoolId, date, toDate, student))),
+    kind === "calendar" ? parentCalendarCourses(schoolId,students,date,toDate) : []
+  ]);
   const groups = students.map(student => student.groupName);
   const events = rows.flat().map(row => ({...row, schoolId}));
   if (kind === "calendar") return formatReply("calendar",{
-    fromDate: date, toDate, groups, events: uniqueActivityEvents(events)
+    fromDate: date, toDate, groups, includesRegularCourses:true, events: uniqueActivityEvents([...events,...courses])
   },cards);
   return formatReply("announcements",{
     fromDate: date, groups, events: uniqueAnnouncementEvents(events.filter(isImportantAnnouncement))

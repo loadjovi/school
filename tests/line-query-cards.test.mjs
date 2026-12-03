@@ -18,6 +18,7 @@ function fixture({approved=true,admin=false}={}){
   listTenantRolesByEmail:async(email,status)=>{reads.push({type:'roles',email,status});return admin?[{schoolId:'school-a',role:'schoolAdmin'}]:[{schoolId:'school-b',role:'schoolAdmin'}]},
   tenantLineParentStudents:async(school,email)=>{reads.push({type:'children',school,email});return approved?children:[]},
   resolveSchoolCourses:async(school,_date,student)=>{reads.push({type:'courses',school,student:student?.studentId});return [{courseName:'合奏課',startTime:'12:30',endTime:'13:20',groupName:'A'}]},
+  parentCalendarCourses:async(school,students,from,to)=>{reads.push({type:'course-range',school,students:students.map(s=>s.studentId),from,to});return [{schoolId:school,eventType:'regular_course',occurrenceId:'ensemble|2026-11-25',title:'一般合奏課',eventDate:'2026-11-25',startTime:'12:30',studentNames:students.map(s=>s.name),targetGroups:'A'}]},
   listCalendarEvents:async(school)=>{reads.push({type:'events',school});return [shared,{...shared,title:'一般加練',note:''}]},
   calendarEventsForStudent:async(school,_from,_to,student)=>{reads.push({type:'events',school,student:student.studentId});return [shared,{...shared}]},
   listByStudent:async(type,id,_from,_to,school)=>{reads.push({type,school,student:id});return [{rowKey:'private-'+id,eventDate:'2026-11-24',startTime:'19:00',endTime:'20:00',teacherName:'授課老師'}]}
@@ -31,8 +32,12 @@ test("authorized parent cards use only their approved children and retain dedupl
  const h=fixture(),account={parentEmail:'approved@example.invalid'};
  const today=await h.tenantLineParentReply('today','school-a',account,date,{cards:true});assert.equal(today.type,'flex');
  const text=JSON.stringify(today.contents);assert.match(text,/孩子甲/);assert.match(text,/孩子乙/);assert.match(text,/個別課/);
- const calendar=await h.tenantLineParentReply('calendar','school-a',account,date,{cards:true});assert.equal(calendar.type,'flex');assert.equal(bubbles(calendar).length,1);
+ const calendar=await h.tenantLineParentReply('calendar','school-a',account,date,{cards:true});assert.equal(calendar.type,'flex');assert.equal(bubbles(calendar).length,2);
+ assert.match(JSON.stringify(calendar.contents),/一般合奏課/);assert.match(JSON.stringify(calendar.contents),/孩子甲、孩子乙/);
+ assert.deepEqual(h.reads.find(row=>row.type==='course-range').students,['one','two']);
+ assert.equal(h.reads.find(row=>row.type==='course-range').to,'2026-12-24');
  const news=await h.tenantLineParentReply('announcements','school-a',account,date,{cards:true});assert.equal(news.type,'flex');assert.match(JSON.stringify(news.contents),/請提早至大門集合/);
+ assert.doesNotMatch(JSON.stringify(news.contents),/一般合奏課/);assert.equal(h.reads.filter(row=>row.type==='course-range').length,1);
  assert.equal(h.reads.filter(row=>row.type==='children').every(row=>row.email===account.parentEmail),true);
  assert.equal(h.reads.every(row=>!row.school||row.school==='school-a'),true);
  assert.equal(h.reads.filter(row=>row.type==='privateLesson').every(row=>['one','two'].includes(row.student)),true);

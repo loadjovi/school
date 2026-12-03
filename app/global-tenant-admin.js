@@ -106,6 +106,7 @@
     }
   };
   const globalLineMenuRequests=new Map();
+  const globalLineMenuUrls=new Map();
   const lineMenuSelectable=(menu,staff)=>(staff?menu.areaCount===6:[4,5].includes(menu.areaCount))&&((staff?menu.staffSelectable:menu.parentSelectable)??menu.selectable)!==false;
   function lineMenuOptions(menus,current,staff){
     const known=menus.some(menu=>menu.richMenuId===current);
@@ -115,6 +116,7 @@
   }
   function showGlobalLineMenus(panel,sid,result,message=""){
     const menus=Array.isArray(result.menus)?result.menus:[],parent=String(result.parentMenuId||""),staff=String(result.staffMenuId||"");
+    globalLineMenuUrls.set(sid,String(result.facebookUrl||""));
     panel.innerHTML=`${message?`<div class="notice" role="status">${esc(message)}</div>`:""}
       <p class="muted" style="overflow-wrap:anywhere">目前家長選單：${esc(parent||"尚未設定")}<br>目前幹部選單：${esc(staff||"尚未設定")}</p>
       ${menus.length?"":'<div class="notice">此官方帳號尚無可選取的 Rich Menu，請先準備此校的選單版型。</div>'}
@@ -122,6 +124,7 @@
       <div style="min-width:0"><label for="globalLineStaffMenu_${esc(sid)}">幹部／老師六宮格</label><select style="max-width:100%;min-width:0" id="globalLineStaffMenu_${esc(sid)}">${lineMenuOptions(menus,staff,true)}</select></div></div>
       <p class="muted">此設定適用全校共用版型：已核准家長使用四格或 Facebook 新版五入口、幹部／老師六宮格；未綁定平台的預設三宮格沿用此校官方帳號設定。連結須指向此校目前的平台。版型會在綁定及 LINE 操作時自動套用；需要時可到「我的 LINE 綁定」重試同步。</p>
       <button class="primary" onclick="saveGlobalLineMenus(${esc(JSON.stringify(String(sid)))})" ${menus.some(menu=>lineMenuSelectable(menu,true))?"":"disabled"}>儲存選單設定</button>
+      ${result.facebookUrl?`<button class="secondary" onclick="updateGlobalUpcomingMenu(${esc(JSON.stringify(String(sid)))})">更新近期行程選單</button>`:""}
       <button class="secondary" onclick="loadGlobalLineMenus(${esc(JSON.stringify(String(sid)))})">重新讀取選單</button>`;
   }
   window.loadGlobalLineMenus=async function(sid){
@@ -152,6 +155,21 @@
       const result=await api("/api/line/tenant-config/"+encodeURIComponent(sid)+"/menus",{method:"PATCH",body:JSON.stringify({parentMenuId,staffMenuId})});
       if(current())showGlobalLineMenus(panel,sid,result,"已儲存此校選單設定，人員身分仍依同校幹部與老師名冊自動判定。");
     }catch(e){if(current())window.alert(e.message||"無法儲存 LINE 選單")}
+    finally{if(current()){panel.dataset.saving="false";buttons.forEach(button=>button.disabled=false)}}
+  };
+  window.updateGlobalUpcomingMenu=async function(sid){
+    if(!canGlobal()||String(state.globalTenant?.selectedSchoolId||"")!==sid)return;
+    const panel=document.getElementById("globalLineMenus_"+sid),facebookUrl=globalLineMenuUrls.get(sid);
+    if(!panel||!facebookUrl||panel.dataset.saving==="true")return;
+    const request=Symbol(),identity=JSON.stringify([state.token,state.me]);globalLineMenuRequests.set(sid,request);panel.dataset.saving="true";
+    const buttons=Array.from(panel.querySelectorAll("button,select"));buttons.forEach(button=>button.disabled=true);
+    const current=()=>canGlobal()&&identity===JSON.stringify([state.token,state.me])&&String(state.globalTenant?.selectedSchoolId||"")===sid&&globalLineMenuRequests.get(sid)===request&&document.getElementById("globalLineMenus_"+sid)===panel;
+    try{
+      await api("/api/line/tenant-config/"+encodeURIComponent(sid)+"/menus/apply",{method:"POST",body:JSON.stringify({facebookUrl})});
+      if(!current())return;
+      const result=await api("/api/line/tenant-config/"+encodeURIComponent(sid)+"/menus");
+      if(current())showGlobalLineMenus(panel,sid,result,"已更新近期行程選單；幹部下次登入或同步 LINE 選單後即可看到新版。");
+    }catch(e){if(current())window.alert(e.message||"無法更新 LINE 選單，請稍後重試。")}
     finally{if(current()){panel.dataset.saving="false";buttons.forEach(button=>button.disabled=false)}}
   };
   function inlineAdminPanel(x){

@@ -119,8 +119,8 @@ function compatibleMenu(menu, channel, audience) {
         parentQueries.add(query);actions.push({type: "message", text: query});
         continue;
       }
-      const expected = "#幹部" + queryLabels[index];
-      if (action?.type === "message" && text === expected) {
+      const expected = "#幹部" + (index===1?"近期行程":queryLabels[index]);
+      if (action?.type === "message" && (text === expected || index===1&&text==="#幹部活動行事曆")) {
         actions.push({type: "message", text: expected});
         continue;
       }
