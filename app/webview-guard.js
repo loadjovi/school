@@ -141,7 +141,7 @@
       "/teacher-navigation.js?v=20261002-teacher-types-home-priorities-20261119",
       "/training-attendance.js?v=20261102-activity-boundary",
       "/comprehensive-support.js?v=20261002-save-confirm",
-      "/private-lesson-confirmation.js?v=20261126-private-lesson-delivery",
+      "/private-lesson-confirmation.js?v=20261126-private-lesson-delivery-20261214-parent-home-progressive",
       "/teacher-line-account.js?v=20261127-teacher-browser-binding"
     ];
     if(["unassigned","contextDenied"].includes(role))return [
@@ -153,12 +153,12 @@
       "/parent-activity-notice.js?v=20261016-new-activity-alert-parent-tasks",
       "/uniform-payment-state.js?v=20261121-payment-resolution-owner",
       "/practice-timer.js?v=20261004-manual4h",
-      "/private-lesson-confirmation.js?v=20261126-private-lesson-delivery",
+      "/private-lesson-confirmation.js?v=20261126-private-lesson-delivery-20261214-parent-home-progressive",
       "/parent-semester-attendance.js?v=20261003-practice20",
-      "/parent-home-summary.js?v=20261103-tshirt-size-reminder-payment-resolution-owner-20261121-parent-friend-reminder-20261125",
+      "/parent-home-summary.js?v=20261103-tshirt-size-reminder-payment-resolution-owner-20261121-parent-friend-reminder-20261125-20261214-parent-home-progressive",
       "/parent-uniform-payment-notice.js?v=20261121-payment-resolution-owner",
       "/parent-practice-history.js?v=20261003-practice-history-toggle",
-      "/special-calendar.js?v=20261102-training-form-home-priorities-20261119",
+      "/special-calendar.js?v=20261102-training-form-home-priorities-20261119-20261214-parent-home-progressive",
       "/parent-line-friend-prompt.js?v=20261125-parent-friend-reminder"
     ];
     if(role==="globalAdmin")return [
@@ -246,7 +246,7 @@
   window.resumeLineStaffEntry=()=>{if(sessionStorage.getItem(staffEntryKey))loadRoleModules()};
   function loadApp(){
     window.__roleLoaderActive=true;window.__roleModulesReady=false;
-    appendScript("/app-v3.js?v=20261102-student-workflow-tenant-line-staff-session-20261116-teacher-line-paid-activity-school-admin-teacher-binding-20261119-home-priorities-notification-center-parent-login-ready-parent-login-fast-practice-goal-progress-20261122-admin-quick-workspace-account-navigation-production-cutover-login-copy-20261124-line-account-shell-20261124-parent-auto-menu-teacher-account-return-parent-account-return-20261125-friendship-recheck-binding-status-only-parent-friend-reminder-20261125-teacher-role-handoff-20261126-teacher-line-signin-20261126-teacher-auth-return-readback-20261126-fresh-login-recovery-20261128-admin-line-browser-20261202-parent-line-recovery-20261202-teacher-line-recovery");
+    appendScript("/app-v3.js?v=20261102-student-workflow-tenant-line-staff-session-20261116-teacher-line-paid-activity-school-admin-teacher-binding-20261119-home-priorities-notification-center-parent-login-ready-parent-login-fast-practice-goal-progress-20261122-admin-quick-workspace-account-navigation-production-cutover-login-copy-20261124-line-account-shell-20261124-parent-auto-menu-teacher-account-return-parent-account-return-20261125-friendship-recheck-binding-status-only-parent-friend-reminder-20261125-teacher-role-handoff-20261126-teacher-line-signin-20261126-teacher-auth-return-readback-20261126-fresh-login-recovery-20261128-admin-line-browser-20261202-parent-line-recovery-20261202-teacher-line-recovery-20261214-parent-home-progressive");
   }
   function installIOSRedirectMode(){let tries=0;const timer=setInterval(()=>{tries++;if(window.google?.accounts?.id?.initialize){clearInterval(timer);const nativeInitialize=window.google.accounts.id.initialize.bind(window.google.accounts.id);window.google.accounts.id.initialize=(config={})=>{const {callback,...rest}=config;return nativeInitialize({...rest,ux_mode:"redirect",login_uri:`${location.origin}/api/google-login`})};loadApp()}else if(tries>120){clearInterval(timer);loadApp()}},50)}
   document.addEventListener("click",async e=>{const btn=e.target.closest?.(".logout");if(!btn)return;e.preventDefault();e.stopImmediatePropagation();await Promise.allSettled([fetch("/api/google-logout",{method:"POST"}),fetch("/api/line/session/logout",{method:"POST"})]);sessionStorage.removeItem("google_id_token");sessionStorage.removeItem("school_context_id");sessionStorage.removeItem("role_context");location.href="/"},true);

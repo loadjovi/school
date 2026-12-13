@@ -229,13 +229,20 @@
   };
 
   async function loadPrivateLessons(){
+    const scope=JSON.stringify([state.token,state.me?.identityId||state.me?.email,state.me?.schoolId,state.me?.role,state.me?.role==="parent"?state.student?.studentId:""]);
+    const current=()=>scope===JSON.stringify([state.token,state.me?.identityId||state.me?.email,state.me?.schoolId,state.me?.role,state.me?.role==="parent"?state.student?.studentId:""]);
+    if(state.me?.role==="parent"){state.privateLessonsLoading=true;state.privateLessonsLoadError=""}
     try{
       let d;
       if(state.me?.role==="parent"&&state.student?.studentId)d=await api(`/api/private-lesson?studentId=${encodeURIComponent(state.student.studentId)}`);
       else if(teacherAccount())d=await api("/api/private-lesson");
       else {state.privateLessons=[];return}
+      if(!current())return;
       state.privateLessons=d.items||[];state.privateLessonToday=d.today||localDate();state.privateLessonNowTime=d.nowTime||localTime();
-    }catch(e){console.warn("load private lessons failed",e);state.privateLessons=[]}
+    }catch(e){
+      console.warn("load private lessons failed",e);
+      if(current()){state.privateLessons=[];if(state.me?.role==="parent")state.privateLessonsLoadError="個課資訊暫時無法讀取，請重新整理確認。"}
+    }finally{if(current()&&state.me?.role==="parent")state.privateLessonsLoading=false}
   }
   function lessonSignature(){return JSON.stringify((state.privateLessons||[]).map(x=>[x.lessonId,x.updatedAt,x.status,x.parentConfirmation,x.lessonDate,x.startTime,x.endTime]))}
   function startPrivatePoll(){
@@ -580,9 +587,15 @@
     try{const r=await api("/api/private-lesson",{method:"POST",body:JSON.stringify(body)});notifyToast(r,"已建立個別課預約並同步家長平台");await loadPrivateLessons();render()}catch(e){toast("❌ "+e.message)}
   };
 
-  const baseRefreshStudent=refreshStudent;refreshStudent=async function(){await baseRefreshStudent();if(state.me?.role==="parent")await loadPrivateLessons()};
+  const baseRefreshStudent=refreshStudent;refreshStudent=async function(){
+    if(state.me?.role==="parent")await Promise.all([baseRefreshStudent(),loadPrivateLessons()]);
+    else await baseRefreshStudent();
+  };
   const baseGo=go;go=async function(p){if((p==="private"&&teacherAccount())||(state.me?.role==="parent"&&["home","record"].includes(p)))await loadPrivateLessons();const result=await baseGo(p);startPrivatePoll();return result};
-  if(state.me?.role==="parent"&&state.student)loadPrivateLessons().then(()=>{render();startPrivatePoll()}).catch(()=>{});
+  if(state.me?.role==="parent"&&state.student)loadPrivateLessons().then(()=>{
+    if(state.me?.role==="parent"&&["home","record"].includes(state.page)&&!isParentReviewEditing())render();
+    startPrivatePoll();
+  }).catch(()=>{});
   if(teacherAccount())startPrivatePoll();
   if(teacherAccount()&&typeof location!=="undefined"){
     const query=new URLSearchParams(location.search),lessonId=query.get("practiceLesson"),studentId=query.get("practiceStudent");

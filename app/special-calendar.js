@@ -36,16 +36,19 @@
   }
 
   async function loadParentEvents(){
-    if(state.me?.role!=="parent"||!state.student)return;
+    // The focused home already reads these events with its announcements.
+    if(state.me?.role!=="parent"||!state.student||window.parentHomeFocusReady)return;
+    const scope=JSON.stringify([state.token,state.me?.email,state.me?.schoolId,state.student.studentId]);
+    const current=()=>state.me?.role==="parent"&&scope===JSON.stringify([state.token,state.me?.email,state.me?.schoolId,state.student?.studentId]);
     const from=today(),to=addDays(from,45),group=String(state.student.groupName||"");
     try{
       const d=await api("/api/calendar-events?from="+encodeURIComponent(from)+"&to="+encodeURIComponent(to)+"&groupName="+encodeURIComponent(group));
-      state.specialEvents=Array.isArray(d.items)?d.items:[];
-    }catch{state.specialEvents=[]}
+      if(current())state.specialEvents=Array.isArray(d.items)?d.items:[];
+    }catch{if(current())state.specialEvents=[]}
   }
 
   const baseRefresh=typeof refreshStudent==="function"?refreshStudent:null;
-  if(baseRefresh)refreshStudent=async function(){await baseRefresh();await loadParentEvents()};
+  if(baseRefresh)refreshStudent=async function(){await Promise.all([baseRefresh(),loadParentEvents()])};
 
   function parentCalendarCard(){
     if(state.me?.role!=="parent"||!state.student)return "";
@@ -213,5 +216,5 @@
     if(state.me?.role==="admin"&&state.page==="specialCalendar"){document.getElementById("app").innerHTML=shell(calendarAdmin());return}
     return baseRender();
   };
-  if(state.me?.role==="parent"&&state.student)loadParentEvents().then(()=>render()).catch(()=>{});
+  if(state.me?.role==="parent"&&state.student&&!window.parentHomeFocusReady)loadParentEvents().then(()=>{if(state.me?.role==="parent"&&state.page==="home")render()}).catch(()=>{});
 })();
