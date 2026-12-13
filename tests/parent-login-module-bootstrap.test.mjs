@@ -30,6 +30,7 @@ function harness(){
   setTimeout:(fn,delay)=>schedule(fn,delay),clearTimeout:id=>timers.delete(id),setInterval:(fn,delay)=>schedule(fn,delay,delay),clearInterval:id=>timers.delete(id),
   esc:value=>String(value??""),shell:html=>'<main class="shell">'+html+'</main>',home:()=>"legacy-parent-home",toast(){},
   paidActivityEntry:()=>null,openPaidActivity:()=>false,
+  apiReadScope:()=>JSON.stringify([state.me?.email,state.me?.schoolId,state.me?.role]),
   api:async path=>{assert.equal(path,"/api/students");studentRequests++;return [{studentId:"student1",name:"測試學生"}]},
   refreshStudent:async()=>{state.summary={practiceMinutes:0}},loadAdmin:async()=>{},renderLogin(){}};
  context.window=context;vm.createContext(context);
@@ -115,6 +116,38 @@ test("a newly verified parent starts with no previous account's summary while th
  await h.login({studentProfiles:[{studentId:'current-student',name:'本次學生'}]});
  assert.equal(h.state.summary,null);assert.equal(h.state.practice.length,0);assert.equal(h.state.summaryLoadError,'');assert.equal(h.state.student.studentId,'current-student');
  finish();await settle();assert.equal(h.state.summary.studentId,'current-student');
+});
+
+test("the full parent home is usable while summary data is still pending",async()=>{
+ const h=harness();await h.start();let finish;
+ h.state.privateLessons=[{studentId:'previous-student',lessonContent:'previous account'}];
+ h.context.refreshStudent=()=>new Promise(resolve=>{finish=()=>{h.state.summary={practiceMinutes:25};resolve()}});
+ await h.login({studentProfiles:[{studentId:'current-student',name:'本次學生'}]});
+ await h.finishModules();
+ assert.equal(h.state.summary,null);assert.equal(h.state.privateLessons.length,0);
+ assert.equal(h.context.__roleModulesReady,true);
+ assert.match(h.app.innerHTML,/parentPracticeAction/);
+ assert.match(h.app.innerHTML,/parentUpcomingActivities/);
+ assert.doesNotMatch(h.app.innerHTML,/正在載入學習紀錄與課程資訊|legacy-parent-home/);
+ finish();await settle();assert.equal(h.state.summary.practiceMinutes,25);
+});
+
+test("the initial summary completion does not redraw a practice form opened from the early home",async()=>{
+ const h=harness();await h.start();let finish;
+ h.context.refreshStudent=()=>new Promise(resolve=>{finish=()=>{h.state.summary={practiceMinutes:25};resolve()}});
+ await h.login({studentProfiles:[{studentId:'current-student',name:'本次學生'}]});await h.finishModules();
+ h.state.page="practice";h.app.innerHTML="practice form with an unsent draft";
+ finish();await settle();
+ assert.equal(h.app.innerHTML,"practice form with an unsent draft");assert.equal(h.state.summary.practiceMinutes,25);
+});
+
+test("a previous login's summary error cannot replace the next parent's home",async()=>{
+ const h=harness();await h.start();let reject;
+ h.context.refreshStudent=()=>new Promise((_resolve,fail)=>{reject=fail});
+ await h.login({studentProfiles:[{studentId:'current-student',name:'本次學生'}]});await h.finishModules();
+ h.state.me={...profile,email:"next@example.invalid"};h.state.summaryLoadError="";h.app.innerHTML="next parent home";
+ reject(Error("previous account failed"));await settle();
+ assert.equal(h.state.summaryLoadError,"");assert.equal(h.app.innerHTML,"next parent home");
 });
 
 test("parent assets preload during the legacy student request but execute only after the child context is available",async()=>{

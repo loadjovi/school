@@ -211,7 +211,7 @@
         state.parentPracticeFeedbackData=d;
       }
     }catch(e){state.parentPracticeFeedback=null;state.parentPracticeFeedbackData=null}
-    finally{state.parentPracticeFeedbackLoading=false;if(String(state.student?.studentId)===String(studentId))render()}
+    finally{state.parentPracticeFeedbackLoading=false;if(isParent()&&state.page==="home"&&String(state.student?.studentId)===String(studentId))render()}
   }
   async function loadParentPracticeLeaderboard(studentId){
     if(!studentId||state.parentPracticeLeaderboardLoading)return;
@@ -380,7 +380,21 @@
       </div>
     </details>`;
   }
+  function parentSummaryNotice(){
+    return state.summaryLoadError?`<div class="notice" role="alert">${esc(state.summaryLoadError)}<button type="button" class="secondary" onclick="retryParentHomeSummary()">重新讀取課程與學習紀錄</button></div>`:
+      '<div class="notice" role="status">正在讀取課程與學習紀錄…</div>';
+  }
+  window.retryParentHomeSummary=async function(){
+    if(!isParent()||!state.student)return;
+    const scope=homeUpdateScope();
+    const current=()=>isParent()&&scope===homeUpdateScope();
+    state.summaryLoadError="";render();
+    try{await refreshStudent()}catch(error){if(current())state.summaryLoadError=error.message||"課程與學習紀錄暫時無法讀取"}
+    finally{if(current()&&state.page==="home")render()}
+  };
   function todayCourseReminder(){
+    if(!state.summary)return `<section class="card" id="parentTodayCourses"><h2>📅 今日課程</h2>${parentSummaryNotice()}</section>`;
+    const privateNotice=state.privateLessonsLoading?'<div class="notice" role="status">正在讀取個課資訊…</div>':state.privateLessonsLoadError?`<div class="notice" role="alert">${esc(state.privateLessonsLoadError)}</div>`:"";
     const s=state.summary||{},date=String(s.today||localDate());
     const privateStatus={scheduled:"已預約",awaiting_parent:"待家長確認",issue:"待老師回覆",completed:"已完成上課",cancelled:"今日停課"};
     const individual=(state.privateLessons||[]).filter(x=>String(x.studentId)===String(state.student?.studentId)&&x.lessonDate===date).map(x=>{
@@ -390,9 +404,9 @@
     const courses=[...(Array.isArray(s.todayCourses)?s.todayCourses:[]),...individual].sort((a,b)=>String(a.time||"").localeCompare(String(b.time||"")));
     const statusText={present:"已出席",late:"遲到",leave:"請假",absent:"缺席",cancelled:"停課"};
     const statusClass={present:"ok",late:"warn",leave:"warn",absent:"bad",cancelled:"warn"};
-    if(!courses.length)return `<div class="card"><h2>📅 今日課程</h2><div class="notice"><b>${esc(shortDate(date))} 今天沒有安排的課程</b></div></div>`;
+    if(!courses.length)return `<div class="card"><h2>📅 今日課程</h2>${privateNotice||`<div class="notice"><b>${esc(shortDate(date))} 今天沒有安排的課程</b></div>`}</div>`;
     const rows=courses.map(x=>{const status=x.displayStatus||(x.cancelled?"今日停課":x.recorded?(statusText[x.status]||"已點名"):"尚未點名");const cls=x.displayClass||(x.cancelled?"bad":x.recorded?(statusClass[x.status]||"ok"):"warn");const location=x.location?`<small style="display:block;margin-top:3px">📍 ${esc(x.location)}</small>`:"";const note=x.cancelled&&x.reason?`<small style="display:block;margin-top:4px">原因：${esc(x.reason)}</small>`:"";return `<div class="item"><div><b>${esc(x.label||"課程")}</b><small>${esc(x.time||"")}</small>${location}${note}</div><span class="badge ${cls}">${esc(status)}</span></div>`}).join("");
-    return `<div class="card"><h2>📅 今日課程</h2><div class="notice" style="margin-bottom:10px"><b>${esc(state.student?.name||"學生")}今天有 ${courses.length} 堂課程</b></div>${rows}</div>`;
+    return `<div class="card"><h2>📅 今日課程</h2><div class="notice" style="margin-bottom:10px"><b>${esc(state.student?.name||"學生")}今天有 ${courses.length} 堂課程</b></div>${privateNotice}${rows}</div>`;
   }
   const homeDate=()=>new Date().toLocaleDateString("sv-SE",{timeZone:"Asia/Taipei"});
   const homeUpdateScope=()=>[parentTshirtSizeScope(),state.student?.studentId,homeDate()].join("|");
@@ -480,7 +494,9 @@
     const feedbackStudentId=String(state.student.studentId||"");if(state.parentPracticeFeedbackStudentId!==feedbackStudentId&&!state.parentPracticeFeedbackLoading){state.parentPracticeFeedbackStudentId=feedbackStudentId;setTimeout(()=>loadParentPracticeFeedback(feedbackStudentId),0)}
     const action=todayDone?`<div class="notice"><b>✅ 今天已記錄 ${todayMinutes} 分鐘</b><br><span>共 ${todayRows.length} 筆練習</span></div><button class="primary" onclick="go('record')">查看練習紀錄</button><button class="secondary" style="width:100%;margin-top:10px" onclick="go('practice')">＋ 再記一筆</button>`:`<p class="muted">練習後，幫${esc(state.student.name)}記錄時間與曲目。</p><button class="primary" onclick="go('practice')">記錄練習</button>`;
     const privateLessonPanel=typeof window.privateLessonParentPanels==="function"?window.privateLessonParentPanels("home"):"";
-    return `${tshirtSizeShortcut()}${todayCourseReminder()}${parentUpcomingPanel()}${parentNewsPanel()}<section class="card" id="parentPracticeAction"><h2>🎻 自主練習</h2>${action}</section><div class="card" id="parentUniformEventsEntry"><h2>🎻 活動與團服</h2>${parentTaskLauncher()}<div class="notice">報名活動、申請團服或查詢進度。</div><button type="button" class="secondary" style="width:100%;margin-top:10px" onclick="go('uniformEvents')">前往活動與團服 ›</button></div>${privateLessonPanel}<div class="card hero"><div class="student"><div class="studentleft"><div class="avatar">${esc(state.student.name?.[0]||"學")}</div><div><div class="name">${esc(state.student.name)}</div><div class="muted">${esc(state.student.groupName)}團${sectionName?`｜${esc(sectionName)}`:""}｜${esc(state.student.instrument)}｜${esc(state.student.grade)}</div></div></div><div class="pill">${new Date().getMonth()+1}月</div></div><div style="margin-top:14px;font-weight:900">本月自主練習</div><div class="grid" style="margin-top:8px"><div class="kpi"><b>${s.practiceQualifiedDays||0} 天</b><span>練習達標天數</span></div><div class="kpi"><b>${s.practiceMinutes||0} 分鐘</b><span>累計練習時間</span></div></div><div class="notice" style="margin-top:10px"><b>最近一次自主練習</b><br>${esc(latestText)}</div><details style="margin-top:12px"><summary><b>查看學習進度與出勤</b></summary>${parentMonthlyScoreOverview()}${parentFeedbackCard()}<div class="parent-detail-heading"><b>本月上課出勤明細</b><small>分部／合奏／綜合課與個別課的實際點名紀錄；上課開始後超過 10 分鐘才到課記為遲到，10 分鐘內記為出席。</small></div><div class="grid" style="margin-top:8px">${attendanceKpi("分部課",s.sectionPresent,s.sectionTotal,s.sectionLeave,s.sectionAbsent,sectionName||"目前分部")}${attendanceKpi("合奏課",s.ensemblePresent,s.ensembleTotal,s.ensembleLeave,s.ensembleAbsent,"A／B 團合奏")}${attendanceKpi("綜合課（團體課）",s.comprehensivePresent,s.comprehensiveTotal,s.comprehensiveLeave,s.comprehensiveAbsent,"A／B／儲備團")}${attendanceKpi("個別課",s.privatePresent,s.privateTotal,s.privateLeave,s.privateAbsent,"不納入課程點名 5%")}</div><button class="secondary" style="width:100%;margin-top:12px" onclick="go('record')">查看整學期上課紀錄 ›</button></details></div>${parentPracticeLeaderboardCard()}<details class="card"><summary><b>📌 自主練習登記說明</b></summary><div class="notice">自主練習紀錄將作為後續練習統計與成績計算依據。為保障學生權益，請家長於每次練習完成後確認紀錄已成功送出，並可至「紀錄」頁再次核對。<br><br><b>達標規則：單日累計自主練習達 20 分鐘以上，計為 1 個達標日；同一天多筆紀錄的分鐘數會累計，但達標日仍以 1 天計算。</b><br><br>若主要登記之家長因出差、工作或其他因素無法操作，可由另一位已綁定之監護人登入完成登記。<b>系統以「學生」為統計單位</b>，不同監護人登記的紀錄皆累計於同一位學生名下。</div></details>${studentSwitcher()}`;
+    const learningPanel=state.summary?`<div class="card hero"><div class="student"><div class="studentleft"><div class="avatar">${esc(state.student.name?.[0]||"學")}</div><div><div class="name">${esc(state.student.name)}</div><div class="muted">${esc(state.student.groupName)}團${sectionName?`｜${esc(sectionName)}`:""}｜${esc(state.student.instrument)}｜${esc(state.student.grade)}</div></div></div><div class="pill">${new Date().getMonth()+1}月</div></div><div style="margin-top:14px;font-weight:900">本月自主練習</div><div class="grid" style="margin-top:8px"><div class="kpi"><b>${s.practiceQualifiedDays||0} 天</b><span>練習達標天數</span></div><div class="kpi"><b>${s.practiceMinutes||0} 分鐘</b><span>累計練習時間</span></div></div><div class="notice" style="margin-top:10px"><b>最近一次自主練習</b><br>${esc(latestText)}</div><details style="margin-top:12px"><summary><b>查看學習進度與出勤</b></summary>${parentMonthlyScoreOverview()}${parentFeedbackCard()}<div class="parent-detail-heading"><b>本月上課出勤明細</b><small>分部／合奏／綜合課與個別課的實際點名紀錄；上課開始後超過 10 分鐘才到課記為遲到，10 分鐘內記為出席。</small></div><div class="grid" style="margin-top:8px">${attendanceKpi("分部課",s.sectionPresent,s.sectionTotal,s.sectionLeave,s.sectionAbsent,sectionName||"目前分部")}${attendanceKpi("合奏課",s.ensemblePresent,s.ensembleTotal,s.ensembleLeave,s.ensembleAbsent,"A／B 團合奏")}${attendanceKpi("綜合課（團體課）",s.comprehensivePresent,s.comprehensiveTotal,s.comprehensiveLeave,s.comprehensiveAbsent,"A／B／儲備團")}${attendanceKpi("個別課",s.privatePresent,s.privateTotal,s.privateLeave,s.privateAbsent,"不納入課程點名 5%")}</div><button class="secondary" style="width:100%;margin-top:12px" onclick="go('record')">查看整學期上課紀錄 ›</button></details></div>`:
+      `<section class="card hero" id="parentLearningSummary"><h2>👋 ${esc(state.student.name)}</h2>${parentSummaryNotice()}</section>`;
+    return `${tshirtSizeShortcut()}${todayCourseReminder()}${parentUpcomingPanel()}${parentNewsPanel()}<section class="card" id="parentPracticeAction"><h2>🎻 自主練習</h2>${action}</section><div class="card" id="parentUniformEventsEntry"><h2>🎻 活動與團服</h2>${parentTaskLauncher()}<div class="notice">報名活動、申請團服或查詢進度。</div><button type="button" class="secondary" style="width:100%;margin-top:10px" onclick="go('uniformEvents')">前往活動與團服 ›</button></div>${privateLessonPanel}${learningPanel}${state.summary?parentPracticeLeaderboardCard():""}<details class="card"><summary><b>📌 自主練習登記說明</b></summary><div class="notice">自主練習紀錄將作為後續練習統計與成績計算依據。為保障學生權益，請家長於每次練習完成後確認紀錄已成功送出，並可至「紀錄」頁再次核對。<br><br><b>達標規則：單日累計自主練習達 20 分鐘以上，計為 1 個達標日；同一天多筆紀錄的分鐘數會累計，但達標日仍以 1 天計算。</b><br><br>若主要登記之家長因出差、工作或其他因素無法操作，可由另一位已綁定之監護人登入完成登記。<b>系統以「學生」為統計單位</b>，不同監護人登記的紀錄皆累計於同一位學生名下。</div></details>${studentSwitcher()}`;
   };
   if(baseNav){nav=function(){if(state.page==="contextSelect")return baseNav();if(isParent())return `<nav class="nav">${navBtn("home","🏠","首頁")}${navBtn("practice","⏱️","自主打卡")}${navBtn("record","📊","紀錄")}${navBtn("uniformEvents","🎻","活動團服")}</nav>`;return baseNav()}}
   window.parentHomeFocusReady=true;
