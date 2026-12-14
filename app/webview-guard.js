@@ -156,7 +156,7 @@
       "/practice-timer.js?v=20261004-manual4h",
       "/private-lesson-confirmation.js?v=20261126-private-lesson-delivery-20261214-parent-home-progressive",
       "/parent-semester-attendance.js?v=20261003-practice20",
-      "/parent-home-summary.js?v=20261103-tshirt-size-reminder-payment-resolution-owner-20261121-parent-friend-reminder-20261125-20261214-parent-home-progressive",
+      "/parent-home-summary.js?v=20261103-tshirt-size-reminder-payment-resolution-owner-20261121-parent-friend-reminder-20261125-20261214-parent-home-progressive-20261214-compact-tshirt-retry",
       "/parent-uniform-payment-notice.js?v=20261121-payment-resolution-owner",
       "/parent-practice-history.js?v=20261003-practice-history-toggle",
       "/special-calendar.js?v=20261102-training-form-home-priorities-20261119-20261214-parent-home-progressive",
