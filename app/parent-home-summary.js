@@ -26,40 +26,47 @@
   state.parentTshirtSizesError="";
   state.parentTshirtSizesScope="";
 
-  const parentTshirtSizeScope=()=>[String(state.me?.email||"").trim().toLowerCase(),sessionStorage.getItem("school_context_id")||state.me?.schoolId||""].join("|");
+  let tshirtSizeRequest=null,tshirtSizeScopeToken;
+  const parentTshirtSizeScope=()=>[state.me?.identityId||String(state.me?.email||"").trim().toLowerCase(),sessionStorage.getItem("school_context_id")||state.me?.schoolId||"",state.me?.role||""].join("|");
   function syncParentTshirtSizeScope(){
     const next=parentTshirtSizeScope();
-    if(next===state.parentTshirtSizesScope)return next;
+    if(next===state.parentTshirtSizesScope&&tshirtSizeScopeToken===state.token)return next;
+    tshirtSizeRequest?.controller.abort();
+    tshirtSizeScopeToken=state.token;
     state.parentTshirtSizesScope=next;state.parentTshirtSizes=null;state.parentTshirtSizesLoadedAt=0;state.parentTshirtSizesLoading=false;state.parentTshirtSizesError="";
     return next;
   }
 
-  async function loadParentTshirtSizes(){
-    if(state.parentTshirtSizesLoading||state.me?.role!=="parent")return;
+  async function loadParentTshirtSizes({force=false,showProgress=false}={}){
+    if(state.me?.role!=="parent")return;
     const requestScope=syncParentTshirtSizeScope();
+    if(state.parentTshirtSizesLoading&&!force)return;
+    tshirtSizeRequest?.controller.abort();
+    const request={scope:requestScope,token:state.token,showProgress,controller:new AbortController()},current=()=>tshirtSizeRequest===request&&state.me?.role==="parent"&&parentTshirtSizeScope()===requestScope&&state.token===request.token;
+    tshirtSizeRequest=request;
     state.parentTshirtSizesLoading=true;state.parentTshirtSizesError="";
+    if(state.page==="home")render();
+    let timer;
     try{
-      const token=sessionStorage.getItem("google_id_token")||"",school=sessionStorage.getItem("school_context_id")||"",role=sessionStorage.getItem("role_context")||"";
-      const headers={...(token&&token!=="cookie-session"?{"X-Google-ID-Token":token}:{}),...(school?{"X-School-Id":school}:{}),...(role?{"X-Role-Context":role}:{})};
-      const response=await fetch("/api/uniform-events/tshirt-historical-size",{credentials:"same-origin",cache:"no-store",headers});
-      const data=await response.json().catch(()=>({}));
-      if(!response.ok){
-        if(response.status===403&&String(data.error||"").includes("未啟用")){if(parentTshirtSizeScope()===requestScope)state.parentTshirtSizes=[];return}
-        throw Error(data.error||("HTTP "+response.status));
-      }
-      if(parentTshirtSizeScope()===requestScope)state.parentTshirtSizes=Array.isArray(data.items)?data.items:[];
+      const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{request.controller.abort();reject(Error("讀取逾時，請確認網路後再試一次。"))},15000)});
+      const data=await Promise.race([api("/api/uniform-events/tshirt-historical-size",{signal:request.controller.signal,credentials:"same-origin",cache:"no-store"}),timeout]);
+      if(!Array.isArray(data?.items))throw Error("尺寸資料格式異常，請重新讀取。");
+      if(current())state.parentTshirtSizes=data.items;
     }catch(error){
-      console.warn("團 T 尺寸讀取失敗",error);
-      if(parentTshirtSizeScope()===requestScope){state.parentTshirtSizes=null;state.parentTshirtSizesError="團 T 尺寸狀態暫時無法確認"}
+      if(current()){
+        console.warn("團 T 尺寸讀取失敗",error);
+        if(String(error.message||"").includes("未啟用"))state.parentTshirtSizes=[];
+        else{state.parentTshirtSizes=null;state.parentTshirtSizesError=error.name==="AbortError"||String(error.message||"").includes("逾時")?"讀取逾時，請確認網路後再試一次。":"團 T 尺寸狀態暫時無法確認"}
+      }else if(tshirtSizeRequest===request&&!state.me&&!state.token&&String(error.message||"").includes("登入已失效"))renderLogin("登入已失效，請重新登入後確認團 T 尺寸。");
     }
-    finally{if(parentTshirtSizeScope()===requestScope){state.parentTshirtSizesLoadedAt=Date.now();state.parentTshirtSizesLoading=false;if(state.page==="home")render()}}
+    finally{clearTimeout(timer);if(current()){state.parentTshirtSizesLoadedAt=Date.now();state.parentTshirtSizesLoading=false;tshirtSizeRequest=null;if(state.page==="home")render()}}
   }
-  window.retryParentTshirtSizes=function(){state.parentTshirtSizesLoadedAt=0;state.parentTshirtSizesError="";return loadParentTshirtSizes()};
+  window.retryParentTshirtSizes=()=>loadParentTshirtSizes({force:true,showProgress:true});
   window.openTshirtSizeCollection=function(){state.parentUniformFocus="tshirt-size";go("uniformEvents")};
   window.addEventListener("message",event=>{
     if(event.origin!==location.origin||event.source!==document.getElementById("parentUniformFrame")?.contentWindow)return;
     if(event.data?.type==="parent-tshirt-size-saved"){
-      state.parentTshirtSizesLoadedAt=0;loadParentTshirtSizes();
+      state.parentTshirtSizesLoadedAt=0;loadParentTshirtSizes({force:true});
     }
     if(event.data?.type==="parent-uniform-size-focus"){
       const frame=document.getElementById("parentUniformFrame"),target=frame?.contentDocument?.getElementById("regularUniformCard");
@@ -68,8 +75,9 @@
     }
   });
   function tshirtSizeShortcut(){
+    if(state.parentTshirtSizesLoading&&tshirtSizeRequest?.showProgress)return '<div class="parent-size-check" role="status" aria-live="polite" aria-busy="true">🎽 正在讀取團 T 尺寸狀態…</div>';
     if(state.parentTshirtSizesError)return `<section class="card" aria-live="polite" style="border:2px solid #d8a752"><h2>🎽 團 T 尺寸</h2><div class="notice" style="background:#fff8e8;border:1px solid #d8a752"><b>${esc(state.parentTshirtSizesError)}</b><br>請重新讀取，確認是否需要填寫。<button type="button" class="secondary" style="display:block;width:100%;margin-top:10px" onclick="retryParentTshirtSizes()">重新讀取尺寸狀態</button></div></section>`;
-    if(state.parentTshirtSizes===null)return `<section class="card" aria-live="polite"><h2>🎽 團 T 尺寸狀態</h2><div class="notice">正在確認孩子的團 T 尺寸登記狀態…</div></section>`;
+    if(state.parentTshirtSizes===null)return "";
     const pending=(state.parentTshirtSizes||[]).filter(item=>!item.size);
     if(!pending.length)return "";
     const names=pending.map(item=>esc(item.studentName||item.studentId)).join("、");
@@ -172,6 +180,7 @@
     state.parentTshirtSizes=null;state.parentTshirtSizesLoadedAt=0;
     window.refreshParentUniformPayments?.();
     render();
+    void loadParentTshirtSizes({force:true});
   });
 
   const baseRefreshStudent=refreshStudent;
@@ -410,7 +419,8 @@
   }
   const homeDate=()=>new Date().toLocaleDateString("sv-SE",{timeZone:"Asia/Taipei"});
   const homeUpdateScope=()=>[parentTshirtSizeScope(),state.student?.studentId,homeDate()].join("|");
-  let homeUpdatesScope="",homeUpdates=null,homeUpdatesError="",homeUpdatesLoading=false,homeUpdatesVersion=0,homeUpdatesLoadedAt=0;
+  let homeUpdatesScope="",homeUpdates=null,homeUpdatesError="",homeUpdatesLoading=false,homeUpdatesVersion=0,homeUpdatesLoadedAt=0,homeNewsOpen=false;
+  document.addEventListener?.("toggle",event=>{if(event.target===document.getElementById("parentHomeNewsDetails")&&state.page==="home")homeNewsOpen=event.target.open},true);
   async function loadParentHomeUpdates(){
     if(!isParent()||!state.student)return;
     const scope=homeUpdateScope(),version=++homeUpdatesVersion;homeUpdatesLoading=true;homeUpdatesLoadedAt=Date.now();
@@ -457,12 +467,13 @@
   }
   function parentUpcomingPanel(){
     const rows=parentUpcomingItems();
-    return `<section class="card" id="parentUpcomingActivities"><h2>🗓️ 未來活動</h2>${homeUpdatesError?`<div class="notice" role="alert">${esc(homeUpdatesError)}<button type="button" class="secondary" onclick="refreshParentHomeUpdates()">重新讀取</button></div>`:!homeUpdates?'<div class="notice">正在讀取活動…</div>':""}${rows.length?rows.map(x=>`<article class="parent-home-activity"><div class="parent-home-activity-head"><b>${esc(x.title||"活動")}</b>${x.status?`<span class="badge ${x.status==="報名中"?"ok":"warn"}">${esc(x.status)}</span>`:""}</div><p class="muted">${esc(x.date)}${x.endDate&&x.endDate!==x.date?"～"+esc(x.endDate):""}${x.description?`<br>${esc(x.description)}`:""}${x.location?`<br>📍 ${esc(x.location)}`:""}${x.deadline?`<br>報名截止 ${esc(x.deadline)}`:""}</p>${x.href?`<a class="parent-home-action" href="${esc(x.href)}">${esc(x.action||"查看活動")} ›</a>`:""}</article>`).join(""):homeUpdates?'<div class="notice">目前沒有近期活動。</div>':""}</section>`;
+    return `<section class="card" id="parentUpcomingActivities"><h2>🗓️ 未來活動${rows.length?`<span class="parent-home-count">${rows.length} 項</span>`:""}</h2>${homeUpdatesError?`<div class="notice" role="alert">${esc(homeUpdatesError)}<button type="button" class="secondary" onclick="refreshParentHomeUpdates()">重新讀取</button></div>`:!homeUpdates?'<div class="notice">正在讀取活動…</div>':""}${rows.length?rows.map(x=>`<article class="parent-home-activity"><div class="parent-home-activity-head"><b>${esc(x.title||"活動")}</b>${x.status?`<span class="badge ${x.status==="報名中"?"ok":"warn"}">${esc(x.status)}</span>`:""}</div><div class="parent-home-activity-meta"><p><time datetime="${esc(x.date)}">${esc(shortDate(x.date))}${x.endDate&&x.endDate!==x.date?"～"+esc(shortDate(x.endDate)):""}</time>${x.deadline?`<br>報名截止 ${esc(x.deadline)}`:""}</p>${x.href?`<a class="parent-home-action" href="${esc(x.href)}">${esc(x.action||"查看活動")} ›</a>`:`<details class="parent-home-event-detail"><summary>時間與地點</summary><p>${esc(x.date)}${x.description?`<br>${esc(x.description)}`:""}${x.location?`<br>📍 ${esc(x.location)}`:""}</p></details>`}</div></article>`).join(""):homeUpdates?'<div class="notice">目前沒有近期活動。</div>':""}</section>`;
   }
   function parentNewsPanel(){
     const changes=(state.summary?.todayCourses||[]).filter(x=>x.cancelled).map(x=>({title:(x.label||"今日課程")+"｜停課",note:x.reason||"今日停課，請留意上課安排。",eventDate:state.summary?.today||localDate()}));
     const rows=[...changes,...(homeUpdates?.announcements||[])].slice(0,4);
-    return `<section class="card" id="parentLatestNews"><h2>📢 最新消息</h2>${rows.length?rows.map(x=>`<div class="item"><div style="min-width:0;overflow-wrap:anywhere"><b>${esc(x.title||"重要提醒")}</b><small>${esc(x.eventDate||"")}</small>${x.note?`<p style="white-space:pre-wrap;margin:6px 0">${esc(x.note)}</p>`:""}</div></div>`).join(""):homeUpdatesError?'<div class="notice">最新消息暫時無法確認，請重新讀取活動與提醒。</div>':homeUpdates?'<div class="notice">目前沒有新消息。</div>':'<div class="notice">正在確認最新重要提醒…</div>'}</section>`;
+    const count=rows.length?`${rows.length} 則${changes.length?"・含今日停課提醒":""}`:homeUpdatesError?"暫時無法讀取":homeUpdates?"目前無新消息":"讀取中";
+    return `<section class="card parent-home-news" id="parentLatestNews"><details id="parentHomeNewsDetails"${homeNewsOpen?" open":""}><summary><b>📢 最新消息</b><span class="parent-home-count">${esc(count)}</span></summary><div class="parent-home-news-body">${rows.length?rows.map(x=>`<div class="item"><div style="min-width:0;overflow-wrap:anywhere"><b>${esc(x.title||"重要提醒")}</b><small>${esc(x.eventDate||"")}</small>${x.note?`<p style="white-space:pre-wrap;margin:6px 0">${esc(x.note)}</p>`:""}</div></div>`).join(""):homeUpdatesError?'<div class="notice">最新消息暫時無法確認，請重新讀取活動與提醒。</div>':homeUpdates?'<div class="notice">目前沒有新消息。</div>':'<div class="notice">正在確認最新重要提醒…</div>'}</div></details></section>`;
   }
 
   function studentSwitcher(){
@@ -480,7 +491,7 @@
   home=function(){
     if(!isParent()||!state.student||!baseHome)return baseHome?baseHome():"";
     const updateScope=homeUpdateScope();
-    if(updateScope!==homeUpdatesScope){homeUpdatesScope=updateScope;homeUpdates=null;homeUpdatesError="";homeUpdatesLoading=false;homeUpdatesVersion++;homeUpdatesLoadedAt=0}
+    if(updateScope!==homeUpdatesScope){homeUpdatesScope=updateScope;homeUpdates=null;homeUpdatesError="";homeUpdatesLoading=false;homeUpdatesVersion++;homeUpdatesLoadedAt=0;homeNewsOpen=false}
     if(!homeUpdatesLoading&&Date.now()-homeUpdatesLoadedAt>60000){homeUpdatesLoadedAt=Date.now();setTimeout(loadParentHomeUpdates,0)}
     const scope=syncParentTshirtSizeScope();
     if(scope!==activityScope){
