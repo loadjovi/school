@@ -150,6 +150,7 @@
     ];
     if(role==="school")return ["/school-access.js?v=20261027-school-followup"];
     if(role==="parent")return [
+      "/parent-activity-session.js?v=20261214-parent-activity-session",
       "/parent-activity-notice.js?v=20261016-new-activity-alert-parent-tasks",
       "/uniform-payment-state.js?v=20261121-payment-resolution-owner",
       "/practice-timer.js?v=20261004-manual4h",
@@ -246,9 +247,9 @@
   window.resumeLineStaffEntry=()=>{if(sessionStorage.getItem(staffEntryKey))loadRoleModules()};
   function loadApp(){
     window.__roleLoaderActive=true;window.__roleModulesReady=false;
-    appendScript("/app-v3.js?v=20261102-student-workflow-tenant-line-staff-session-20261116-teacher-line-paid-activity-school-admin-teacher-binding-20261119-home-priorities-notification-center-parent-login-ready-parent-login-fast-practice-goal-progress-20261122-admin-quick-workspace-account-navigation-production-cutover-login-copy-20261124-line-account-shell-20261124-parent-auto-menu-teacher-account-return-parent-account-return-20261125-friendship-recheck-binding-status-only-parent-friend-reminder-20261125-teacher-role-handoff-20261126-teacher-line-signin-20261126-teacher-auth-return-readback-20261126-fresh-login-recovery-20261128-admin-line-browser-20261202-parent-line-recovery-20261202-teacher-line-recovery-20261214-parent-home-progressive");
+    appendScript("/app-v3.js?v=20261102-student-workflow-tenant-line-staff-session-20261116-teacher-line-paid-activity-school-admin-teacher-binding-20261119-home-priorities-notification-center-parent-login-ready-parent-login-fast-practice-goal-progress-20261122-admin-quick-workspace-account-navigation-production-cutover-login-copy-20261124-line-account-shell-20261124-parent-auto-menu-teacher-account-return-parent-account-return-20261125-friendship-recheck-binding-status-only-parent-friend-reminder-20261125-teacher-role-handoff-20261126-teacher-line-signin-20261126-teacher-auth-return-readback-20261126-fresh-login-recovery-20261128-admin-line-browser-20261202-parent-line-recovery-20261202-teacher-line-recovery-20261214-parent-home-progressive-20261214-parent-activity-session");
   }
   function installIOSRedirectMode(){let tries=0;const timer=setInterval(()=>{tries++;if(window.google?.accounts?.id?.initialize){clearInterval(timer);const nativeInitialize=window.google.accounts.id.initialize.bind(window.google.accounts.id);window.google.accounts.id.initialize=(config={})=>{const {callback,...rest}=config;return nativeInitialize({...rest,ux_mode:"redirect",login_uri:`${location.origin}/api/google-login`})};loadApp()}else if(tries>120){clearInterval(timer);loadApp()}},50)}
-  document.addEventListener("click",async e=>{const btn=e.target.closest?.(".logout");if(!btn)return;e.preventDefault();e.stopImmediatePropagation();await Promise.allSettled([fetch("/api/google-logout",{method:"POST"}),fetch("/api/line/session/logout",{method:"POST"})]);sessionStorage.removeItem("google_id_token");sessionStorage.removeItem("school_context_id");sessionStorage.removeItem("role_context");location.href="/"},true);
+  document.addEventListener("click",async e=>{const btn=e.target.closest?.(".logout");if(!btn)return;e.preventDefault();e.stopImmediatePropagation();await Promise.allSettled([fetch("/api/google-logout",{method:"POST"}),fetch("/api/line/session/logout",{method:"POST"})]);sessionStorage.removeItem("google_id_token");sessionStorage.removeItem("school_context_id");sessionStorage.removeItem("role_context");sessionStorage.removeItem("parent_activity_return");location.href="/"},true);
   if(isIOS&&!isLine)installIOSRedirectMode();else loadApp();
 })();

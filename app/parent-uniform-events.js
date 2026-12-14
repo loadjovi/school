@@ -11,7 +11,26 @@ function parentAuthHeaders(){
  const token=sessionStorage.getItem("google_id_token")||"";
  const schoolId=sessionStorage.getItem("school_context_id")||"";
  const roleContext=sessionStorage.getItem("role_context")||"";
- return {...(token&&token!=="cookie-session"?{"X-Google-ID-Token":token}:{}),...(schoolId?{"X-School-Id":schoolId}:{}),...(roleContext?{"X-Role-Context":roleContext}:{})};
+ return {...(token?{"X-Google-ID-Token":token}:{}),...(schoolId?{"X-School-Id":schoolId}:{}),...(roleContext?{"X-Role-Context":roleContext}:{})};
+}
+function parentSessionExpired(){
+ if(document.getElementById("parentSessionNotice"))return;
+ const query=new URLSearchParams(location.search),safe=new URLSearchParams();
+ for(const key of ["view","activity","focus","studentId"]){const value=query.get(key);if(value)safe.set(key,value)}
+ try{sessionStorage.setItem("parent_activity_return",JSON.stringify({schoolId:sessionStorage.getItem("school_context_id")||"",query:safe.toString()}))}catch{}
+ const card=element("section",undefined,"card");card.id="parentSessionNotice";card.setAttribute("role","alert");
+ card.append(element("h2","請重新登入"),element("p","登入已失效，請重新登入後繼續查看活動與款項進度。"));
+ const link=element("a","重新登入並繼續查看","link");link.href="/";link.target="_top";card.append(link);
+ document.documentElement.classList.add("parent-session-expired");document.querySelector("main").prepend(card);
+}
+async function parentFetch(path,options={}){
+ if(window.parent!==window&&window.frameElement?.id==="parentUniformFrame"&&window.parent.location.origin===location.origin&&typeof window.parent.parentUniformWorkspaceRequest==="function"){
+  const data=await window.parent.parentUniformWorkspaceRequest(window,path,options);
+  return new Response(JSON.stringify(data),{status:200,headers:{"Content-Type":"application/json"}});
+ }
+ const response=await fetch(path,{...options,credentials:"same-origin",cache:"no-store",headers:{...(options.headers||{}),...parentAuthHeaders()}});
+ if(response.status===401)parentSessionExpired();
+ return response;
 }
 let growthStudents=[],growthRequests=[],growthTshirts=[],growthRequestsLoaded=false,growthTshirtsLoaded=false,growthTshirtsError="";
 let publicUsedStudentIds=new Set(),historicalPublicStudentIds=new Set(),syncCompetitionPublicEligibility=()=>{};
@@ -52,7 +71,7 @@ async function eligibleUniforms(){
  const status=document.getElementById("uniformEligibilityStatus"),regular=document.getElementById("regularUniformCard"),competition=document.getElementById("competitionUniformCard");
  regular.hidden=true;competition.hidden=true;
  try{
-  const [studentsResponse,configsResponse]=await Promise.all([fetch("/api/students",{credentials:"same-origin",cache:"no-store",headers:parentAuthHeaders()}),fetch("/api/uniform-events/config",{credentials:"same-origin",cache:"no-store",headers:parentAuthHeaders()})]);
+  const [studentsResponse,configsResponse]=await Promise.all([parentFetch("/api/students",{credentials:"same-origin",cache:"no-store",headers:parentAuthHeaders()}),parentFetch("/api/uniform-events/config",{credentials:"same-origin",cache:"no-store",headers:parentAuthHeaders()})]);
   if(!studentsResponse.ok||!configsResponse.ok)throw Error("學生資料 HTTP "+studentsResponse.status+"；模組設定 HTTP "+configsResponse.status);
   const studentData=await studentsResponse.json(),configData=await configsResponse.json();
   const students=Array.isArray(studentData)?studentData:(studentData.items||[]);
@@ -94,7 +113,7 @@ async function loadInlineSizes(){
  host.replaceChildren();status.textContent="";
  const oldSummary=document.getElementById("tshirtRegisteredSummary");if(oldSummary)oldSummary.remove();
  try{
-  const res=await fetch("/api/uniform-events/tshirt-historical-size",{credentials:"same-origin",cache:"no-store",headers:parentAuthHeaders()});
+  const res=await parentFetch("/api/uniform-events/tshirt-historical-size",{credentials:"same-origin",cache:"no-store",headers:parentAuthHeaders()});
   const data=await res.json().catch(()=>({}));
   if(!res.ok)throw Error(data.error||"HTTP "+res.status);
   growthTshirts=data.items||[];growthTshirtsLoaded=true;growthTshirtsError="";renderUniformGrowth();
@@ -114,7 +133,7 @@ async function loadInlineSizes(){
     if(!sel.value){state.textContent="請先選擇尺寸";return}
     save.disabled=true;state.textContent="儲存中…";
     try{
-     const resp=await fetch("/api/uniform-events/tshirt-historical-size",{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json",...parentAuthHeaders()},body:JSON.stringify({studentId:item.studentId,size:sel.value,etag:item.etag})});
+     const resp=await parentFetch("/api/uniform-events/tshirt-historical-size",{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json",...parentAuthHeaders()},body:JSON.stringify({studentId:item.studentId,size:sel.value,etag:item.etag})});
      const result=await resp.json().catch(()=>({}));
      if(!resp.ok)throw Error(result.error||"HTTP "+resp.status);
      state.textContent="尺寸已儲存";window.parent.postMessage({type:"parent-tshirt-size-saved"},location.origin);await loadInlineSizes();await loadUniformRequestProgress();
@@ -141,7 +160,7 @@ async function loadInlineSizes(){
       if(!window.confirm("請確認："+(item.studentName||"此學生")+" 已實際收到團 T 1 件，尺寸為 "+item.size+"。\\n確認後會列入正式首次公費領取紀錄，不能重複領取。確定嗎？"))return;
       confirmButton.disabled=true;feedback.textContent="正在儲存領取確認…";
       try{
-       const response=await fetch("/api/uniform-events/tshirt-historical-size",{method:"PATCH",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json",...parentAuthHeaders()},body:JSON.stringify({studentId:item.studentId,action:"CONFIRM_FIRST_RECEIPT",receivedSize:item.size,confirmedReceived:true,etag:item.etag})});
+       const response=await parentFetch("/api/uniform-events/tshirt-historical-size",{method:"PATCH",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json",...parentAuthHeaders()},body:JSON.stringify({studentId:item.studentId,action:"CONFIRM_FIRST_RECEIPT",receivedSize:item.size,confirmedReceived:true,etag:item.etag})});
        const result=await response.json().catch(()=>({}));
        if(!response.ok)throw Error(result.error||"HTTP "+response.status);
        feedback.textContent="已確認領取；首次公費資格已更新。";
@@ -194,7 +213,7 @@ function renderTshirtPurchase(items){
   if(!confirm("確認送出團 T 加購需求？送出後仍需學校審核，並非已付款或已領取。"))return;
   submit.disabled=true;message.textContent="申請送出中…";
   try{
-   const resp=await fetch("/api/uniform-events/requests",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json",...parentAuthHeaders()},body:JSON.stringify({kind:"regularUniform",studentId:student.value,size:size.value,quantity:Number(count.value),acquisition:"PURCHASE",note:"團 T 自費加購 "+count.value+" 件；價格以校方核准當時為準"})});
+   const resp=await parentFetch("/api/uniform-events/requests",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json",...parentAuthHeaders()},body:JSON.stringify({kind:"regularUniform",studentId:student.value,size:size.value,quantity:Number(count.value),acquisition:"PURCHASE",note:"團 T 自費加購 "+count.value+" 件；價格以校方核准當時為準"})});
    const data=await resp.json().catch(()=>({}));if(!resp.ok)throw Error(data.error||"HTTP "+resp.status);
    message.textContent="團 T 加購申請已送出，等待學校審核。可在上方「待處理與進度」持續查詢。";submit.textContent="已送出";await loadUniformRequestProgress();
   }catch(error){message.textContent="送出失敗："+error.message;submit.disabled=false}
@@ -243,7 +262,7 @@ function renderCompetitionPurchase(students){
   if(!confirm(isPurchase?"確認申請自費買斷？送出後可查看匯款帳戶，請依顯示金額匯款。":"確認送出公費配發申請？學校審核後才會安排後續領用。"))return;
   button.disabled=true;message.textContent="送出中…";
   try{
-   const response=await fetch("/api/uniform-events/requests",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json",...parentAuthHeaders()},body:JSON.stringify({kind:"competitionUniform",studentId:studentSelect.value,style:styleSelect.value,size:sizeSelect.value,acquisition:acquisition.value,note:isPurchase?"家長選擇自費買斷；待匯款與學校核帳":"家長選擇公費配發；待校方審核資格與尺寸"})});
+   const response=await parentFetch("/api/uniform-events/requests",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json",...parentAuthHeaders()},body:JSON.stringify({kind:"competitionUniform",studentId:studentSelect.value,style:styleSelect.value,size:sizeSelect.value,acquisition:acquisition.value,note:isPurchase?"家長選擇自費買斷；待匯款與學校核帳":"家長選擇公費配發；待校方審核資格與尺寸"})});
    const data=await response.json().catch(()=>({}));if(!response.ok)throw Error(data.error||"HTTP "+response.status);
    message.textContent=isPurchase?"買斷申請已建立。請到上方「待處理與進度」查看應繳金額及匯款帳戶；匯款後請回報末五碼。":"公費申請已送交學校審核，可在「待處理與進度」查詢。";
    button.textContent="已送出";await loadUniformRequestProgress();
@@ -256,8 +275,8 @@ function renderCompetitionPurchase(students){
 function formatDate(v){if(!v)return "";const d=new Date(v);return Number.isNaN(d.getTime())?String(v):d.toLocaleString("zh-TW",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"})}
 function element(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
 async function parentApi(path,options={}){
- const response=await fetch("/api/"+path,{...options,credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json",...parentAuthHeaders(),...(options.headers||{})}});
- const data=await response.json().catch(()=>({}));if(!response.ok)throw Error(data.error||"HTTP "+response.status);
+ const response=await parentFetch("/api/"+path,{...options,credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json",...(options.headers||{})}});
+ const data=await response.json().catch(()=>({}));if(!response.ok)throw Error(response.status===401?"登入已失效，請重新登入後繼續查看。":data.error||"HTTP "+response.status);
  if(path==="uniform-events/family-registration"&&["POST","PATCH"].includes(options.method)&&window.parent!==window)window.parent.postMessage({type:"parent-uniform-requests-updated"},location.origin);
  return data;
 }

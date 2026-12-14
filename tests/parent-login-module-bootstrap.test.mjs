@@ -71,9 +71,11 @@ test("a fresh Gmail or LINE login after a long wait loads the full parent home w
 test("restored sessions and repeated renders share one pending bootstrap rather than completing early",async()=>{
  const h=harness();await h.login();
  for(let i=0;i<5;i++)h.context.render();
- assert.equal(h.pending.filter(s=>s.src.includes("parent-activity-notice.js")).length,1);
+ assert.equal(h.pending.filter(s=>s.src.includes("parent-activity-session.js")).length,1);
  assert.match(h.app.innerHTML,/正在準備家長功能/);
  await h.finishScript();h.advance(60);await h.finishModules();
+ assert.equal(h.loaded.filter(src=>src.includes("parent-activity-session.js")).length,1);
+ assert.equal(h.loaded.filter(src=>src.includes("parent-activity-notice.js")).length,1);
  assert.equal(h.loaded.filter(src=>src.includes("parent-home-summary.js")).length,1);
  assert.equal(h.context.__roleModulesReady,true);assert.match(h.app.innerHTML,/未來活動/);
 });
