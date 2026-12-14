@@ -79,7 +79,7 @@ test("a different frame, school or role cannot borrow the parent's session",asyn
 
 test("only parent activity requests are accepted and caller-controlled headers are discarded",async()=>{
  const h=shell();
- for(const [path,options] of [["https://other.test/api/me",{}],["/api/student-master",{}],["/api/../api/me",{}],["/api/me?extra=1",{}],["/api/me",{method:"POST",body:"{}"}],["/api/me",{body:"{}"}],
+ for(const [path,options] of [["https://other.test/api/me",{}],["/api/constructor",{}],["/api/constructor",{method:"POST",body:"{}"}],["/api/student-master",{}],["/api/../api/me",{}],["/api/me?extra=1",{}],["/api/me",{method:"POST",body:"{}"}],["/api/me",{body:"{}"}],
   ["/api/uniform-events/config",{method:"DELETE",body:"{}"}],["/api/uniform-events/requests",{method:"PATCH",body:"[]"}],
   ["/api/uniform-events/dinner-payment-account?activityId=x&activityId=y",{}]])await assert.rejects(h.request(path,options),{status:403});
  assert.equal(h.calls.length,0);
@@ -158,6 +158,7 @@ test("standalone 401s show one recovery action with the selected event and hide 
  await assert.rejects(h.context.parentApi("uniform-events/config"),/重新登入/);
  assert.equal(h.main.children.length,1);assert.equal(h.main.children[0].id,"parentSessionNotice");
  assert.equal(h.main.children[0].children.at(-1).href,"/");
+ assert.equal(h.main.children[0].children.at(-1).target,"_top");
  const saved=JSON.parse(h.storage.get("parent_activity_return"));assert.equal(new URLSearchParams(saved.query).get("activity"),activity);
  assert.match(read("parent-uniform-events.html"),/parent-session-expired main>\.card:not\(#parentSessionNotice\)/);
 });

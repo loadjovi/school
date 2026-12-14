@@ -20,7 +20,7 @@ function parentSessionExpired(){
  try{sessionStorage.setItem("parent_activity_return",JSON.stringify({schoolId:sessionStorage.getItem("school_context_id")||"",query:safe.toString()}))}catch{}
  const card=element("section",undefined,"card");card.id="parentSessionNotice";card.setAttribute("role","alert");
  card.append(element("h2","請重新登入"),element("p","登入已失效，請重新登入後繼續查看活動與款項進度。"));
- const link=element("a","重新登入並繼續查看","link");link.href="/";card.append(link);
+ const link=element("a","重新登入並繼續查看","link");link.href="/";link.target="_top";card.append(link);
  document.documentElement.classList.add("parent-session-expired");document.querySelector("main").prepend(card);
 }
 async function parentFetch(path,options={}){

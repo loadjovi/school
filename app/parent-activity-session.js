@@ -40,14 +40,14 @@
   if(typeof path!=="string"||!/^\/api\/[a-z-]+(?:\/[a-z-]+)?(?:\?[^#]*)?$/.test(path))return false;
   const url=new URL(path,location.origin),route=url.pathname.slice(5);
   if(method!=="GET"){
-   if(url.search||!writes[route]?.includes(method)||typeof body!=="string"||body.length>1000000)return false;
+   if(url.search||!Array.isArray(writes[route])||!writes[route].includes(method)||typeof body!=="string"||body.length>1000000)return false;
    try{const data=JSON.parse(body);return data!==null&&typeof data==="object"&&!Array.isArray(data)}catch{return false}
   }
   if(body!==undefined&&body!==null)return false;
   if(reads.has(route))return !url.search;
   const accounts={"uniform-events/dinner-payment-account":["activityId"],"uniform-events/field-trip-payment-account":["activityId"],"uniform-events/uniform-payment-account":["kind","requestId"]};
   const keys=accounts[route];
-  return !!keys&&keys.every(key=>url.searchParams.getAll(key).length===1&&/^[A-Za-z0-9_-]{1,80}$/.test(url.searchParams.get(key)||""))&&[...url.searchParams.keys()].every(key=>keys.includes(key));
+  return Array.isArray(keys)&&keys.every(key=>url.searchParams.getAll(key).length===1&&/^[A-Za-z0-9_-]{1,80}$/.test(url.searchParams.get(key)||""))&&[...url.searchParams.keys()].every(key=>keys.includes(key));
  }
  window.parentUniformWorkspaceRequest=async function(frameWindow,path,options={}){
   const deny=()=>{throw Object.assign(Error("活動頁面的登入身分已變更，請重新開啟。"),{status:403})};
