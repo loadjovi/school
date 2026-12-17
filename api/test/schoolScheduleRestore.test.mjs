@@ -6,13 +6,19 @@ import { runInNewContext } from "node:vm";
 function backend(){
   const rows={tenantSchedule:new Map(),tenantScheduleException:new Map(),tenantScheduleState:new Map()};
   const key=e=>e.partitionKey+"/"+e.rowKey;
-  const course={partitionKey:"school-a",rowKey:"course-1",courseType:"section",courseName:"儲備分部課",groupName:"儲備",recurrence:"weekly",weekday:5,startDate:"2026-10-02",endDate:"2026-12-31",startTime:"17:10",endTime:"18:30",status:"active"};
+  const course={partitionKey:"school-a",rowKey:"course-1",courseType:"section",courseName:"儲備分部課",groupName:"儲備",recurrence:"weekly",weekday:5,startDate:"2026-10-02",endDate:"2026-12-31",startTime:"17:10",endTime:"18:30",status:"active",etag:"c1"};
   const exception={partitionKey:"school-a",rowKey:"course-1|2026-10-30",scheduleId:"course-1",sessionDate:"2026-10-30",status:"cancelled",reason:"學校活動",updatedAt:"2026-10-24T01:00:00Z",etag:"v1"};
   rows.tenantSchedule.set(key(course),course);rows.tenantScheduleException.set(key(exception),exception);
   rows.tenantScheduleState.set("school-a/current",{partitionKey:"school-a",rowKey:"current",status:"active"});
   const audits=[],handlers={};let access={role:"admin",email:"admin@example.org"},schoolId="school-a",conflict=false;
   const context={app:{http:(name,config)=>handlers[name]=config.handler},getTenantContext:async()=>({access,schoolId}),json:(jsonBody,status=200)=>({jsonBody,status}),ensureTenantTables:async()=>{},tenantSchoolPartition:x=>x,Buffer,auditSaved:async(...args)=>audits.push(args),console,
-    table:name=>({getEntity:async(pk,rk)=>{const e=rows[name].get(pk+"/"+rk);if(!e)throw {statusCode:404};return {...e}},listEntities:async function*({queryOptions}){const pk=queryOptions.filter.match(/PartitionKey eq '([^']+)'/)[1];const date=queryOptions.filter.match(/sessionDate eq '([^']+)'/)?.[1];for(const e of rows[name].values())if(e.partitionKey===pk&&(!date||e.sessionDate===date))yield e},updateEntity:async(e,mode,options)=>{if(conflict||options.etag!==rows[name].get(key(e))?.etag)throw {statusCode:412};rows[name].set(key(e),{...e,etag:"v2"})},upsertEntity:async e=>rows[name].set(key(e),e)})};
+    table:name=>({
+      getEntity:async(pk,rk)=>{const e=rows[name].get(pk+"/"+rk);if(!e)throw {statusCode:404};return {...e}},
+      listEntities:async function*({queryOptions}){const pk=queryOptions.filter.match(/PartitionKey eq '([^']+)'/)[1];const date=queryOptions.filter.match(/sessionDate eq '([^']+)'/)?.[1];for(const e of rows[name].values())if(e.partitionKey===pk&&(!date||e.sessionDate===date))yield e},
+      createEntity:async e=>{if(rows[name].has(key(e)))throw {statusCode:409};rows[name].set(key(e),{...e,etag:"v1"})},
+      updateEntity:async(e,mode,options)=>{const old=rows[name].get(key(e));if(conflict||options.etag!==old?.etag)throw {statusCode:412};rows[name].set(key(e),{...(mode==="Merge"?old:{}),...e,etag:"v2"})},
+      upsertEntity:async e=>rows[name].set(key(e),e)
+    })};
   const source=readFileSync(new URL("../src/functions/schoolSchedule.js",import.meta.url),"utf8").replace(/^import .*;\n/gm,"").replace(/^export \{.*\};?$/gm,"").replace(/^export /gm,"");
   runInNewContext(source,context);
   const request=body=>handlers.schoolSchedule({method:"PATCH",json:async()=>({action:"restore",scheduleId:"course-1",sessionDate:"2026-10-30",reason:"恢復原課程",expectedUpdatedAt:exception.updatedAt,...body})});
@@ -58,6 +64,61 @@ test("legacy active exception requests cannot bypass restore checks",async()=>{
   assert.equal((await b.request({action:"exception",status:"active"})).status,409);
 });
 
+const newYearCancellation={action:"exception",status:"cancelled",sessionDate:"2027-01-01",reason:"國定假日",standaloneCancellation:true};
+
+test("New Year's Day can be shown as a cancelled reserve class without scheduling any other January class",async()=>{
+  const b=backend();
+  assert.equal((await b.request({...newYearCancellation,standaloneCancellation:false})).status,400);
+  assert.equal((await b.request(newYearCancellation)).status,200);
+  const getCourses=(date,groupName)=>b.context.resolveSchoolCourses("school-a",date,{groupName});
+  const [holiday]=await getCourses("2027-01-01","儲備");
+  assert.equal(holiday.effectiveStatus,"cancelled");
+  assert.equal(holiday.exception.reason,"國定假日");
+  assert.equal((await getCourses("2027-01-01","A")).length,0);
+  assert.equal((await getCourses("2027-01-08","儲備")).length,0);
+  assert.equal((await getCourses("2026-12-18","儲備"))[0].effectiveStatus,"active");
+  assert.equal(b.rows.tenantSchedule.get("school-a/course-1").endDate,"2026-12-31");
+  assert.equal((await b.context.enforceScheduledCourse("school-a","2027-01-01","section","儲備")).reason,"本課程已停課：國定假日");
+  assert.equal((await b.request(newYearCancellation)).status,200);
+  assert.equal(b.audits.length,1,"retrying the same cancellation does not write another record");
+
+  const restored=await b.request({sessionDate:"2027-01-01",reason:"撤銷單日停課註記",expectedUpdatedAt:holiday.exception.updatedAt});
+  assert.equal(restored.status,200);
+  assert.equal(restored.jsonBody.item.cancelledReason,"國定假日");
+  assert.equal((await getCourses("2027-01-01","儲備")).length,0,"removing the notice does not open a new class");
+});
+
+test("cross-term cancellation still requires a matching weekday, a reason, and the same school's administrator",async()=>{
+  const b=backend();
+  for(const fields of [{sessionDate:"2027-01-02"},{sessionDate:"2026-09-25"},{sessionDate:"2027-02-30"},{reason:" "},{status:"rescheduled"}]){
+    assert.equal((await b.request({...newYearCancellation,...fields})).status,400);
+  }
+  b.setAccess({role:"teacher"});assert.equal((await b.request(newYearCancellation)).status,403);
+  b.setAccess({role:"admin"});b.setSchool("school-b");assert.equal((await b.request(newYearCancellation)).status,404);
+  assert.equal(b.audits.length,0);
+});
+
+test("the weekly end date can be changed into January while keeping the course ID and its existing cancellations",async()=>{
+  const b=backend(),update={action:"setEndDate",scheduleId:"course-1",expectedEndDate:"2026-12-31",endDate:"2027-01-15"};
+  assert.equal((await b.request(newYearCancellation)).status,200);
+  const before=b.rows.tenantScheduleException.size;
+  const result=await b.request(update);
+  assert.equal(result.status,200);
+  assert.equal(result.jsonBody.item.scheduleId,"course-1");
+  assert.equal(result.jsonBody.item.endDate,"2027-01-15");
+  assert.equal(b.rows.tenantScheduleState.get("school-a/current").status,"active");
+  assert.equal(b.rows.tenantScheduleException.size,before);
+  const getCourses=date=>b.context.resolveSchoolCourses("school-a",date,{groupName:"儲備"});
+  assert.equal((await getCourses("2026-10-30"))[0].effectiveStatus,"cancelled");
+  assert.equal((await getCourses("2027-01-01"))[0].exception.reason,"國定假日");
+  assert.equal((await getCourses("2027-01-08"))[0].effectiveStatus,"active");
+  assert.equal((await getCourses("2027-01-22")).length,0);
+  assert.equal((await b.request({...update,endDate:"2027-01-22"})).status,409);
+  assert.equal((await b.request({...update,endDate:"2027-02-30"})).status,400);
+  b.setConflict();
+  assert.equal((await b.request({...update,expectedEndDate:"2027-01-15",endDate:"2027-01-22"})).status,409);
+});
+
 test("UI presents a review form and submits only the selected lesson after confirmation",async()=>{
   const sent=[],app={innerHTML:""},course={scheduleId:"one",courseName:"儲備課",groupName:"儲備",status:"active",startTime:"17:10",endTime:"18:30"};
   const state={me:{role:"admin"},page:"schoolSchedule",schoolSchedule:{items:[course],exceptions:[{scheduleId:"one",sessionDate:"2026-10-30",status:"cancelled",updatedAt:"v1"}],scheduleState:{status:"active"}}};
@@ -65,4 +126,22 @@ test("UI presents a review form and submits only the selected lesson after confi
   runInNewContext(readFileSync(new URL("../../app/schedule-admin.js",import.meta.url),"utf8"),context);
   context.restoreSchedulePrompt("one","2026-10-30");assert.equal(sent.length,0);assert.equal(state.scheduleAdminTask,"exceptions");assert.match(app.innerHTML,/確認恢復這堂課/);assert.match(app.innerHTML,/取消停課並復課/);
   await context.submitScheduleChange();assert.equal(sent.length,1);assert.equal(sent[0].action,"restore");assert.equal(sent[0].sessionDate,"2026-10-30");assert.equal(sent[0].expectedUpdatedAt,"v1");assert.equal(sent[0].reason,"校方確認復課");
+});
+
+test("the fixed-schedule editor and cancellation form submit their distinct cross-year changes",async()=>{
+  const sent=[],app={innerHTML:""},course={scheduleId:"reserve",courseName:"儲備團分部課",groupName:"儲備",recurrence:"weekly",weekday:5,startDate:"2026-10-02",endDate:"2026-12-31",status:"active",startTime:"17:10",endTime:"18:30"};
+  const state={me:{role:"admin",schoolId:"school-a"},page:"schoolSchedule",schoolSchedule:{items:[course],exceptions:[],scheduleState:{status:"active"}}};
+  const fields={scheduleChangeDate:{value:"2027-01-15"},scheduleChangeReason:{value:"國定假日"},scheduleChangeDateHint:{hidden:true}};
+  const context={state,window:null,adminPage:()=>"",render:()=>{},shell:x=>x,esc:x=>String(x??""),$:id=>fields[id],document:{getElementById:id=>id==="app"?app:{scrollIntoView:()=>{}}},requestAnimationFrame:fn=>fn(),toast:()=>{},api:async(url,options)=>{if(options)sent.push(JSON.parse(options.body));return state.schoolSchedule}};context.window=context;
+  runInNewContext(readFileSync(new URL("../../app/schedule-admin.js",import.meta.url),"utf8"),context);
+  context.editScheduleEndDate("reserve");
+  assert.match(app.innerHTML,/調整課表結束日/);
+  await context.submitScheduleChange();
+  assert.deepEqual(sent[0],{action:"setEndDate",scheduleId:"reserve",endDate:"2027-01-15",expectedEndDate:"2026-12-31"});
+  fields.scheduleChangeDate.value="2027-01-01";
+  context.cancelSchedulePrompt("reserve");
+  context.updateScheduleChangeDateHint();
+  assert.equal(fields.scheduleChangeDateHint.hidden,false);
+  await context.submitScheduleChange();
+  assert.deepEqual(sent[1],{action:"exception",scheduleId:"reserve",sessionDate:"2027-01-01",status:"cancelled",reason:"國定假日",standaloneCancellation:true});
 });

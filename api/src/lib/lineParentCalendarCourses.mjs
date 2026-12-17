@@ -44,7 +44,10 @@ export function projectParentCalendarCourses({schoolId,students=[],schedules=[],
       targetGroups:[...new Set(applicable.map(student=>group(student.groupName)))].join(","),studentNames});
   };
   for(const course of courses){
-    for(const date of dates)if(scheduledOn(course,date))add(course,date,changes.get([course.scheduleId,date].join("|")));
+    for(const date of dates){
+      const change=changes.get([course.scheduleId,date].join("|"));
+      if(scheduledOn(course,date)||(change?.standaloneCancellation===true&&change.status==="cancelled"))add(course,date,change);
+    }
     for(const change of exceptions){
       if(change.scheduleId!==course.scheduleId||change.status!=="rescheduled"||!dateValue(change.sessionDate)||!scheduledOn(course,change.sessionDate))continue;
       const date=dateValue(change.newDate);

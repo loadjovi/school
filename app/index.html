@@ -60,7 +60,7 @@
         try{
           if(typeof state!=="undefined"&&state.me?.role==="admin"&&typeof adminPage==="function"&&typeof render==="function"){
             clearInterval(timer);
-            const s=document.createElement("script");s.src="/schedule-admin.js?v=20261102-course-workflow";document.body.appendChild(s);
+            const s=document.createElement("script");s.src="/schedule-admin.js?v=20261102-course-workflow-20261217-cross-term-schedule";document.body.appendChild(s);
           }else if(tries>400)clearInterval(timer);
         }catch(e){if(tries>400)clearInterval(timer)}
       },25);

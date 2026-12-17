@@ -62,6 +62,20 @@ test("a class moved into the query window is included even when its original day
  for(const input of [{fromDate:"2026-02-30"},{toDate:"2026-11-01"},{toDate:"2027-02-01"}])assert.throws(()=>h.projectParentCalendarCourses({...span,schedules:[course],...input}),/區間/);
 });
 
+test("the parent calendar shows the reserve group's cross-year holiday cancellation and reason only to that group",()=>{
+ const h=fixture(),reserve={...course,scheduleId:"reserve",courseName:"儲備團分部課",groupName:"儲備",section:"",weekday:5};
+ const args={...span,fromDate:"2026-12-28",toDate:"2027-01-09",schedules:[reserve],students:[students[2]],exceptions:[
+   {scheduleId:"reserve",sessionDate:"2027-01-01",status:"cancelled",reason:"國定假日",standaloneCancellation:true}
+ ]};
+ const rows=h.projectParentCalendarCourses(args);
+ assert.deepEqual(plain(rows.map(row=>[row.eventDate,row.effectiveStatus,row.note])),[["2027-01-01","cancelled","國定假日"]]);
+ const message=buildActivityCalendarCards({...args,groups:["儲備"],events:rows,includesRegularCourses:true});
+ assert.match(JSON.stringify(message.contents),/儲備團分部課/);assert.match(JSON.stringify(message.contents),/停課/);assert.match(JSON.stringify(message.contents),/國定假日/);
+ assert.equal(h.projectParentCalendarCourses({...args,students:[students[0]]}).length,0);
+ const extended=h.projectParentCalendarCourses({...args,schedules:[{...reserve,endDate:"2027-01-08"}]});
+ assert.deepEqual(plain(extended.map(row=>[row.eventDate,row.effectiveStatus])),[["2027-01-01","cancelled"],["2027-01-08","active"]]);
+});
+
 test("distinct classes at the same time are retained and parent course cards show children, cancellation and the full list count",()=>{
  const h=fixture(),rows=h.projectParentCalendarCourses({...span,schedules:[course,{...course,scheduleId:"another"}],exceptions:[{scheduleId:"weekly",sessionDate:"2026-12-07",status:"cancelled",reason:"停課提醒"}]});
  assert.equal(uniqueActivityEvents(rows).length,8);

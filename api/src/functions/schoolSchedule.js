@@ -5,7 +5,15 @@ import { auditSaved } from "../lib/adminAudit.js";
 
 const safe=v=>String(v||"").replaceAll("'","''");
 const normGroup=v=>String(v||"").trim().replace(/團$/,"");
-const validDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(String(v||""));
+const validDate=value=>{
+  const date=String(value||"");
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return false;
+  const timestamp=Date.parse(`${date}T00:00:00Z`);
+  return Number.isFinite(timestamp)&&new Date(timestamp).toISOString().slice(0,10)===date;
+};
+const weeklyDayMatches=(course,date)=>course.recurrence==="weekly"&&course.weekday===new Date(`${date}T00:00:00Z`).getUTCDay();
+const scheduledOn=(course,date)=>course.recurrence==="date"?course.sessionDate===date:
+  weeklyDayMatches(course,date)&&(!course.startDate||date>=course.startDate)&&(!course.endDate||date<=course.endDate);
 const validTime=v=>/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v||""));
 const scheduleKey=x=>{
   const raw=[
@@ -33,7 +41,8 @@ const exceptionView=e=>({
   status:String(e.status||"cancelled"),newDate:String(e.newDate||""),newStartTime:String(e.newStartTime||""),
   newEndTime:String(e.newEndTime||""),reason:String(e.reason||""),updatedAt:String(e.updatedAt||""),
   cancelledReason:String(e.cancelledReason||""),cancelledAt:String(e.cancelledAt||""),
-  restoredAt:String(e.restoredAt||""),restoredBy:String(e.restoredBy||"")
+  restoredAt:String(e.restoredAt||""),restoredBy:String(e.restoredBy||""),
+  standaloneCancellation:e.standaloneCancellation===true
 });
 async function getScheduleState(schoolId){
   const sid=tenantSchoolPartition(schoolId);
@@ -68,15 +77,14 @@ export async function resolveSchoolCourses(schoolId,date,student=null,options={}
   if(state.status!=="active"&&!options.includeDraft)return [];
   const schedules=await listSchedules(schoolId),exceptions=await listExceptions(schoolId,date);
   const exMap=new Map(exceptions.map(x=>[`${x.scheduleId}|${x.sessionDate}`,x]));
-  const weekday=new Date(date+"T12:00:00+08:00").getDay(),group=normGroup(student?.groupName||"");
+  const group=normGroup(student?.groupName||"");
   const result=[];
   for(const s of schedules){
     if(s.status!=="active")continue;
-    const scheduled=s.recurrence==="date"?s.sessionDate===date:(s.weekday===weekday&&(!s.startDate||date>=s.startDate)&&(!s.endDate||date<=s.endDate));
-    if(!scheduled)continue;
+    const ex=exMap.get(`${s.scheduleId}|${date}`);
+    if(!scheduledOn(s,date)&&!(ex?.standaloneCancellation&&ex.status==="cancelled"))continue;
     const target=normGroup(s.groupName);
     if(student&&target&&target!=="ALL"&&!target.split(",").map(normGroup).includes(group))continue;
-    const ex=exMap.get(`${s.scheduleId}|${date}`);
     result.push({...s,sessionDate:date,exception:ex||null,effectiveStatus:ex?.status||"active"});
   }
   return result;
@@ -123,6 +131,7 @@ app.http("schoolSchedule",{methods:["GET","POST","PATCH"],authLevel:"anonymous",
         if(!validTime(startTime)||!validTime(endTime))return json({error:"時間格式需為 HH:mm"},400);
         if(recurrence==="date"&&!validDate(x.sessionDate))return json({error:"指定日期課程需提供 YYYY-MM-DD"},400);
         if(recurrence==="weekly"&&(!Number.isInteger(Number(x.weekday))||Number(x.weekday)<0||Number(x.weekday)>6))return json({error:"每週課程需提供 weekday 0-6"},400);
+        if(recurrence==="weekly"&&((x.startDate&&!validDate(x.startDate))||(x.endDate&&!validDate(x.endDate))||(x.startDate&&x.endDate&&x.startDate>x.endDate)))return json({error:"每週課程起訖日期不正確，請使用 YYYY-MM-DD"},400);
         const normalized={...x,recurrence,startTime,endTime};
         const id=String(x.scheduleId||scheduleKey(normalized));
         prepared.push({partitionKey:sid,rowKey:id,schoolId:sid,courseType:String(x.courseType||"other"),courseName:String(x.courseName||"課程").slice(0,100),groupName:String(x.groupName||"").slice(0,40),section:String(x.section||"").slice(0,60),recurrence,weekday:Number(x.weekday||0),startDate:String(x.startDate||""),endDate:String(x.endDate||""),sessionDate:String(x.sessionDate||""),startTime,endTime,location:String(x.location||"").slice(0,200),status:x.status==="inactive"?"inactive":"active",note:String(x.note||"").slice(0,300),updatedAt:now,updatedBy:a.email});
@@ -167,31 +176,61 @@ app.http("schoolSchedule",{methods:["GET","POST","PATCH"],authLevel:"anonymous",
     const scheduleState=await saveScheduleState(schoolId,"draft",a.email);
     return json({ok:true,scheduleState});
   }
+  if(body.action==="setEndDate"){
+    const scheduleId=String(body.scheduleId||""),endDate=String(body.endDate||"");
+    if(!scheduleId||!validDate(endDate))return json({error:"請選擇課程及有效的結束日期"},400);
+    const client=table("tenantSchedule");
+    let old;
+    try{old=await client.getEntity(sid,scheduleId)}catch(e){if(e.statusCode===404)return json({error:"找不到指定課程"},404);throw e}
+    const course=scheduleView(old);
+    if(course.status!=="active"||course.recurrence!=="weekly")return json({error:"請選擇使用中的每週課程"},409);
+    if(course.startDate&&endDate<course.startDate)return json({error:"結束日期不可早於開始日期"},400);
+    if(endDate===course.endDate)return json({ok:true,item:course});
+    if(body.expectedEndDate!==course.endDate)return json({error:"課表期限已變更，請重新讀取後再確認"},409);
+    // Keep the same schedule ID so every existing cancellation stays linked.
+    const update={partitionKey:sid,rowKey:scheduleId,endDate,updatedAt:now,updatedBy:a.email};
+    try{await client.updateEntity(update,"Merge",{etag:old.etag})}
+    catch(e){if(e.statusCode===412||e.statusCode===404)return json({error:"課表已變更，請重新讀取後再確認"},409);throw e}
+    await auditSaved(schoolId,a.email,"schedule_import",{mode:"調整課表結束日",count:1,courseName:course.courseName,scheduleId,previousEndDate:course.endDate,endDate});
+    return json({ok:true,item:scheduleView({...old,...update})});
+  }
   if(body.action==="exception"||body.action==="restore"){
     const scheduleId=String(body.scheduleId||""),sessionDate=String(body.sessionDate||"");
     if(!scheduleId||!validDate(sessionDate))return json({error:"缺少課程或日期"},400);
     let source;
     try{source=scheduleView(await table("tenantSchedule").getEntity(sid,scheduleId))}catch(e){if(e.statusCode===404)return json({error:"找不到指定課程"},404);throw e}
-    const weekday=new Date(sessionDate+"T12:00:00+08:00").getDay();
-    const scheduled=source.recurrence==="date"
-      ?source.sessionDate===sessionDate
-      :(source.weekday===weekday&&(!source.startDate||sessionDate>=source.startDate)&&(!source.endDate||sessionDate<=source.endDate));
-    if(!scheduled)return json({error:"所選日期不是此課程的上課日，請重新選擇日期"},400);
+    const scheduled=scheduledOn(source,sessionDate);
     const key=`${scheduleId}|${sessionDate}`,client=table("tenantScheduleException");
     let oldEntity=null;try{oldEntity=await client.getEntity(sid,key)}catch(e){if(e.statusCode!==404)throw e}
     const previous=oldEntity?exceptionView(oldEntity):null;
     const restoring=body.action==="restore"||body.status==="active";
+    const reason=String(body.reason||"").trim().slice(0,300);
+    // A cancelled lesson beyond the rule's end is a dated notice, never an extension of the weekly rule.
+    const standaloneCancellation=!scheduled&&!restoring&&body.standaloneCancellation===true&&body.status==="cancelled"&&source.status==="active"&&
+      weeklyDayMatches(source,sessionDate)&&validDate(source.endDate)&&sessionDate>source.endDate;
+    if(!scheduled&&!standaloneCancellation&&!(restoring&&previous?.standaloneCancellation)){
+      return json({error:"所選日期不是此課程的上課日，請核對星期與課表期限"},400);
+    }
+    if(standaloneCancellation&&!reason)return json({error:"請填寫停課原因"},400);
+    if(standaloneCancellation&&previous?.status==="rescheduled")return json({error:"此日期已有改期紀錄，請先核對課程異動"},409);
+    if(standaloneCancellation&&previous?.standaloneCancellation&&previous.status==="cancelled"&&previous.reason===reason)return json({ok:true,item:previous});
     if(restoring){
       if(source.status!=="active")return json({error:"此課程已停用，請先由課務確認原課表"},409);
       if(previous?.status!=="cancelled")return json({error:"此日期目前不是停課狀態，請重新讀取課表"},409);
       if(body.expectedUpdatedAt&&body.expectedUpdatedAt!==previous.updatedAt)return json({error:"停課紀錄已被其他人修改，請重新讀取後再確認"},409);
-      if(!String(body.reason||"").trim())return json({error:"請填寫復課原因"},400);
+      if(!reason)return json({error:"請填寫復課原因"},400);
     }
-    const entity={partitionKey:sid,rowKey:key,schoolId:sid,scheduleId,sessionDate,status:restoring?"active":["cancelled","rescheduled"].includes(body.status)?body.status:"cancelled",newDate:restoring?"":String(body.newDate||""),newStartTime:restoring?"":String(body.newStartTime||""),newEndTime:restoring?"":String(body.newEndTime||""),reason:String(body.reason||"").trim().slice(0,300),updatedAt:now,updatedBy:a.email};
+    const entity={partitionKey:sid,rowKey:key,schoolId:sid,scheduleId,sessionDate,status:restoring?"active":["cancelled","rescheduled"].includes(body.status)?body.status:"cancelled",newDate:restoring||standaloneCancellation?"":String(body.newDate||""),newStartTime:restoring||standaloneCancellation?"":String(body.newStartTime||""),newEndTime:restoring||standaloneCancellation?"":String(body.newEndTime||""),reason,updatedAt:now,updatedBy:a.email};
+    if(standaloneCancellation||restoring&&previous?.standaloneCancellation)entity.standaloneCancellation=true;
     if(restoring){
       Object.assign(entity,{cancelledReason:previous.reason,cancelledAt:previous.updatedAt,restoredAt:now,restoredBy:a.email});
       try{await client.updateEntity(entity,"Replace",{etag:oldEntity.etag})}
       catch(e){if(e.statusCode===412||e.statusCode===404)return json({error:"停課紀錄已變更，請重新讀取後再確認"},409);throw e}
+    }else if(standaloneCancellation){
+      try{
+        if(oldEntity)await client.updateEntity(entity,"Replace",{etag:oldEntity.etag});
+        else await client.createEntity(entity);
+      }catch(e){if([404,409,412].includes(e.statusCode))return json({error:"課程異動已變更，請重新讀取後再確認"},409);throw e}
     }else await client.upsertEntity(entity,"Replace");
     await auditSaved(schoolId,a.email,"schedule_exception",{action:restoring?"restore":"exception",scheduleId,courseName:source.courseName,classDate:sessionDate,before:previous,after:exceptionView(entity)});
     return json({ok:true,item:exceptionView(entity)});
