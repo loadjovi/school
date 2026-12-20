@@ -194,6 +194,53 @@ app.http("schoolSchedule",{methods:["GET","POST","PATCH"],authLevel:"anonymous",
     await auditSaved(schoolId,a.email,"schedule_import",{mode:"調整課表結束日",count:1,courseName:course.courseName,scheduleId,previousEndDate:course.endDate,endDate});
     return json({ok:true,item:scheduleView({...old,...update})});
   }
+  if(body.action==="addSessionDates"){
+    const sourceId=String(body.scheduleId||"");
+    const dates=Array.isArray(body.sessionDates)?[...new Set(body.sessionDates)]:[];
+    if(!sourceId||!dates.length||dates.length>100||dates.some(date=>typeof date!=="string"||!validDate(date))){
+      return json({error:"請選擇課程並填寫 1 至 100 個有效的上課日期（YYYY-MM-DD）"},400);
+    }
+
+    const schedules=await listSchedules(schoolId);
+    const source=schedules.find(course=>course.scheduleId===sourceId);
+    if(!source)return json({error:"找不到指定課程"},404);
+    if(source.status!=="active"||source.recurrence!=="date"){
+      return json({error:"請選擇使用中的指定日期課程"},409);
+    }
+
+    const groupKey=group=>String(group||"").split(",").map(normGroup).filter(Boolean).sort().join(",");
+    const targetGroup=groupKey(source.groupName);
+    const related=schedules.filter(course=>course.courseType===source.courseType&&groupKey(course.groupName)===targetGroup&&
+      course.section===source.section&&course.startTime===source.startTime&&course.endTime===source.endTime);
+    const relatedIds=new Set(related.map(course=>course.scheduleId));
+    const cancelledDates=new Set((await listExceptions(schoolId))
+      .filter(ex=>ex.standaloneCancellation&&ex.status==="cancelled"&&relatedIds.has(ex.scheduleId))
+      .map(ex=>ex.sessionDate));
+    const {scheduleId:copiedFrom,...details}=source;
+    const additions=[];
+    for(const date of dates){
+      const existing=related.filter(course=>scheduledOn(course,date));
+      if(cancelledDates.has(date)||existing.some(course=>course.status!=="active"||
+        course.courseName!==source.courseName||course.location!==source.location)){
+        return json({error:`${date} 已有同時段課程或停課紀錄，請先核對課表`},409);
+      }
+      if(existing.length)continue;
+      const course={...details,sessionDate:date,startDate:"",endDate:"",weekday:new Date(`${date}T00:00:00Z`).getUTCDay()};
+      additions.push({...course,partitionKey:sid,rowKey:scheduleKey(course),schoolId:sid,updatedAt:now,updatedBy:a.email});
+    }
+
+    if(additions.length){
+      try{
+        await table("tenantSchedule").submitTransaction(additions.map(course=>["create",course]));
+      }catch(e){
+        if([409,412].includes(e.statusCode))return json({error:"課表已變更，請重新讀取後再確認"},409);
+        throw e;
+      }
+      await auditSaved(schoolId,a.email,"schedule_import",{mode:"增列上課日期",count:additions.length,
+        scheduleId:copiedFrom,courseName:source.courseName,sessionDates:additions.map(course=>course.sessionDate)});
+    }
+    return json({ok:true,count:additions.length,items:additions.map(scheduleView)});
+  }
   if(body.action==="exception"||body.action==="restore"){
     const scheduleId=String(body.scheduleId||""),sessionDate=String(body.sessionDate||"");
     if(!scheduleId||!validDate(sessionDate))return json({error:"缺少課程或日期"},400);
