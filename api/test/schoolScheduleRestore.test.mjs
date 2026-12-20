@@ -17,7 +17,11 @@ function backend(){
       listEntities:async function*({queryOptions}){const pk=queryOptions.filter.match(/PartitionKey eq '([^']+)'/)[1];const date=queryOptions.filter.match(/sessionDate eq '([^']+)'/)?.[1];for(const e of rows[name].values())if(e.partitionKey===pk&&(!date||e.sessionDate===date))yield e},
       createEntity:async e=>{if(rows[name].has(key(e)))throw {statusCode:409};rows[name].set(key(e),{...e,etag:"v1"})},
       updateEntity:async(e,mode,options)=>{const old=rows[name].get(key(e));if(conflict||options.etag!==old?.etag)throw {statusCode:412};rows[name].set(key(e),{...(mode==="Merge"?old:{}),...e,etag:"v2"})},
-      upsertEntity:async e=>rows[name].set(key(e),e)
+      upsertEntity:async e=>rows[name].set(key(e),e),
+      submitTransaction:async actions=>{
+        if(conflict||actions.some(([operation,e])=>operation!=="create"||rows[name].has(key(e))))throw {statusCode:409};
+        for(const [,e] of actions)rows[name].set(key(e),{...e,etag:"v1"});
+      }
     })};
   const source=readFileSync(new URL("../src/functions/schoolSchedule.js",import.meta.url),"utf8").replace(/^import .*;\n/gm,"").replace(/^export \{.*\};?$/gm,"").replace(/^export /gm,"");
   runInNewContext(source,context);
@@ -144,4 +148,57 @@ test("the fixed-schedule editor and cancellation form submit their distinct cros
   assert.equal(fields.scheduleChangeDateHint.hidden,false);
   await context.submitScheduleChange();
   assert.deepEqual(sent[1],{action:"exception",scheduleId:"reserve",sessionDate:"2027-01-01",status:"cancelled",reason:"國定假日",standaloneCancellation:true});
+  state.schoolSchedule.items.push({scheduleId:"ensemble",courseName:"合奏課",groupName:"A,B",
+    recurrence:"date",sessionDate:"2031-12-30",status:"active",startTime:"12:30",endTime:"13:20"});
+  fields.scheduleChangeDates={value:"2032-01-06\n2032-01-13\n2032-01-20"};
+  context.addSchoolSessionDates("ensemble");
+  assert.match(app.innerHTML,/確認增列課程/);
+  assert.equal(sent.length,2);
+  await context.submitScheduleChange();
+  assert.deepEqual(sent[2],{action:"addSessionDates",scheduleId:"ensemble",sessionDates:["2032-01-06","2032-01-13","2032-01-20"]});
+});
+
+test("dated lessons can be extended across a year without replacing the live schedule or its cancellations",async()=>{
+  const b=backend();
+  const template={partitionKey:"school-a",rowKey:"ensemble",courseType:"ensemble",courseName:"合奏課",
+    groupName:"A,B",recurrence:"date",sessionDate:"2031-12-30",startTime:"12:30",endTime:"13:20",
+    location:"團練教室區",note:"每週二",status:"active"};
+  b.rows.tenantSchedule.set("school-a/ensemble",template);
+  await b.request(newYearCancellation);
+  const previousExceptions=new Map(b.rows.tenantScheduleException);
+  const previousState=new Map(b.rows.tenantScheduleState);
+  const dates=["2032-01-06","2032-01-13","2032-01-20"];
+  const add={action:"addSessionDates",scheduleId:"ensemble",sessionDates:dates};
+
+  b.setAccess({role:"teacher"});
+  assert.equal((await b.request(add)).status,403);
+  b.setAccess({role:"admin"});
+  b.setSchool("school-b");
+  assert.equal((await b.request(add)).status,404);
+  b.setSchool("school-a");
+  assert.equal((await b.request({...add,sessionDates:[dates[0],"2032-02-30"]})).status,400);
+  assert.equal(b.rows.tenantSchedule.size,2);
+
+  const result=await b.request(add);
+  assert.equal(result.status,200);
+  assert.equal(result.jsonBody.count,3);
+  assert.equal(b.rows.tenantSchedule.get("school-a/ensemble"),template);
+  assert.deepEqual(b.rows.tenantScheduleException,previousExceptions);
+  assert.deepEqual(b.rows.tenantScheduleState,previousState);
+  for(const date of dates){
+    for(const groupName of ["A","B"]){
+      const [lesson]=await b.context.resolveSchoolCourses("school-a",date,{groupName});
+      assert.equal(lesson.location,template.location);
+      assert.equal(lesson.startTime,template.startTime);
+      assert.equal(lesson.endTime,template.endTime);
+      assert.equal((await b.context.enforceScheduledCourse("school-a",date,"ensemble",groupName)).allowed,true);
+    }
+    assert.equal((await b.context.resolveSchoolCourses("school-a",date,{groupName:"儲備"})).length,0);
+  }
+  assert.equal((await b.context.resolveSchoolCourses("school-a","2032-01-21",{groupName:"A"})).length,0);
+  assert.equal((await b.request(add)).jsonBody.count,0);
+  assert.equal(b.audits.length,2,"a duplicate submission does not record another change");
+  b.setConflict();
+  assert.equal((await b.request({...add,sessionDates:["2032-01-27","2032-02-03"]})).status,409);
+  assert.equal(b.rows.tenantSchedule.size,5,"a rejected batch leaves all lessons untouched");
 });
