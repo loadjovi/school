@@ -86,10 +86,18 @@
 
   function scheduleChangeForm(){
     const change=state.scheduleChange;if(!change)return "";
-    if(state.scheduleAdminTask!==(change.action==="setEndDate"?"fixed":"exceptions"))return "";
+    const fixed=["setEndDate","addSessionDates"].includes(change.action);
+    if(state.scheduleAdminTask!==(fixed?"fixed":"exceptions"))return "";
     const course=(state.schoolSchedule?.items||[]).find(x=>x.scheduleId===change.scheduleId);if(!course)return "";
     const saving=state.savingScheduleChange?"disabled":"";
     const courseDetails=`<p><b>${esc(course.courseName)}</b>｜${esc(course.groupName)}｜${esc(course.startTime)}–${esc(course.endTime)}</p>`;
+
+    if(change.action==="addSessionDates")return `<section class="card" id="scheduleChangeForm"><h2>增列上課日期</h2>
+      ${courseDetails}${course.location?`<p>${esc(course.location)}</p>`:""}
+      <label for="scheduleChangeDates">上課日期（每行填一個 YYYY-MM-DD）</label>
+      <textarea id="scheduleChangeDates" rows="4" placeholder="YYYY-MM-DD" ${saving}>${esc(change.dates)}</textarea>
+      <p>新增的課程沿用所選課程的團別、時段與地點。既有課表和停課紀錄會保留。</p>
+      <div class="row2"><button class="primary" onclick="submitScheduleChange()" ${saving}>${saving?"正在儲存…":"確認增列課程"}</button><button class="secondary" onclick="closeScheduleChange()" ${saving}>取消</button></div></section>`;
     if(change.action==="setEndDate")return `<section class="card" id="scheduleChangeForm"><h2>調整課表結束日</h2>
       ${courseDetails}<p>${esc(weekdayText(course.weekday))}｜目前期限：${esc(course.startDate||"未設定")} 至 ${esc(course.endDate||"未設定")}</p>
       <label for="scheduleChangeDate">課表結束日</label><input id="scheduleChangeDate" type="date" value="${esc(change.date)}" ${course.startDate?`min="${esc(course.startDate)}"`:""}>
@@ -155,7 +163,7 @@
     const scheduleList=`<div class="card" id="schoolScheduleList"><h2>${task==="exceptions"?"選擇要停課的課程":"目前固定課表"}</h2>${task==="exceptions"?'<p>先找到課程並按「設定停課」，下一步再選擇實際停課日期。</p>':""}${active.length?active.map(x=>{
       const weekly=x.recurrence==="weekly",id=encodeId(x.scheduleId);
       const action=task==="exceptions"?`<button class="secondary" style="width:auto;margin:0;padding:8px 10px" onclick="cancelSchedulePrompt('${id}')">設定停課</button>`:
-        weekly?`<button class="secondary" style="width:auto;margin:0;padding:8px 10px" onclick="editScheduleEndDate('${id}')">調整結束日</button>`:'<span class="badge ok">課表項目</span>';
+        weekly?`<button class="secondary" style="width:auto;margin:0;padding:8px 10px" onclick="editScheduleEndDate('${id}')">調整結束日</button>`:`<button class="secondary" style="width:auto;margin:0;padding:8px 10px" onclick="addSchoolSessionDates('${id}')">增列上課日期</button>`;
       return `<div class="item"><div><b>${esc(x.courseName)}</b><small>${esc(typeText(x.courseType))}｜${esc(x.groupName||"全團")}｜${weekly?esc(weekdayText(x.weekday)):esc(x.sessionDate)}｜${esc(x.startTime)}–${esc(x.endTime)}${x.location?`｜📍 ${esc(x.location)}`:""}${weekly?`<br>課表期限：${esc(x.startDate||"未設定")} 至 ${esc(x.endDate||"未設定")}`:""}</small></div>${action}</div>`;
     }).join(""):'<div class="notice">尚未建立課表，請先回到「固定課表」匯入並啟用。</div>'}</div>`;
     if(task==="merge")return heading+sectionMergeCard();
@@ -172,6 +180,15 @@
     if(course?.status!=="active"||course.recurrence!=="weekly"){toast("請選擇使用中的每週課程");return}
     state.scheduleAdminTask="fixed";
     state.scheduleChange={action:"setEndDate",scheduleId,date:course.endDate||"",expectedEndDate:course.endDate||"",schoolId:state.me?.schoolId};
+    showScheduleChange();
+  };
+  window.addSchoolSessionDates=function(encodedId){
+    if(state.savingScheduleChange)return;
+    const scheduleId=decodeURIComponent(encodedId);
+    const course=(state.schoolSchedule?.items||[]).find(x=>x.scheduleId===scheduleId);
+    if(course?.status!=="active"||course.recurrence!=="date"){toast("請選擇使用中的指定日期課程");return}
+    state.scheduleAdminTask="fixed";
+    state.scheduleChange={action:"addSessionDates",scheduleId,dates:"",schoolId:state.me?.schoolId};
     showScheduleChange();
   };
   window.updateScheduleChangeDateHint=function(){
@@ -201,22 +218,39 @@
   window.submitScheduleChange=async function(){
     const change=state.scheduleChange;if(!change||state.savingScheduleChange)return;
     if(!isAdmin()||change.schoolId!==state.me?.schoolId){toast("學校已切換，請重新讀取課表");return}
-    const editing=change.action==="setEndDate";
+    const editing=change.action==="setEndDate",adding=change.action==="addSessionDates";
     const date=change.action==="restore"?change.date:String($("scheduleChangeDate")?.value||"");
     const reason=String($("scheduleChangeReason")?.value||"").trim();
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!editing&&!reason){toast(editing?"請選擇課表結束日":"請選擇上課日期並填寫原因");return}
-    const course=(state.schoolSchedule?.items||[]).find(x=>x.scheduleId===change.scheduleId);
-    const standaloneCancellation=change.action==="exception"&&afterWeeklyEnd(course,date);
-    const body=editing?{action:change.action,scheduleId:change.scheduleId,endDate:date,expectedEndDate:change.expectedEndDate}:
-      {action:change.action,scheduleId:change.scheduleId,sessionDate:date,status:"cancelled",reason,expectedUpdatedAt:change.expectedUpdatedAt,...(standaloneCancellation?{standaloneCancellation:true}:{})};
-    Object.assign(change,{date,reason});state.savingScheduleChange=true;render();
+    const dateFormat=/^\d{4}-\d{2}-\d{2}$/;
+    let body;
+    if(adding){
+      const dates=String($("scheduleChangeDates")?.value||"").trim();
+      const sessionDates=[...new Set(dates.split(/\s+/).filter(Boolean))];
+      if(!sessionDates.length||sessionDates.length>100||sessionDates.some(value=>!dateFormat.test(value))){
+        toast("請填寫 1 至 100 個上課日期（YYYY-MM-DD）");return;
+      }
+      change.dates=dates;
+      body={action:change.action,scheduleId:change.scheduleId,sessionDates};
+    }else{
+      if(!dateFormat.test(date)||!editing&&!reason){toast(editing?"請選擇課表結束日":"請選擇上課日期並填寫原因");return}
+      const course=(state.schoolSchedule?.items||[]).find(x=>x.scheduleId===change.scheduleId);
+      const standaloneCancellation=change.action==="exception"&&afterWeeklyEnd(course,date);
+      body=editing?{action:change.action,scheduleId:change.scheduleId,endDate:date,expectedEndDate:change.expectedEndDate}:
+        {action:change.action,scheduleId:change.scheduleId,sessionDate:date,status:"cancelled",reason,expectedUpdatedAt:change.expectedUpdatedAt,...(standaloneCancellation?{standaloneCancellation:true}:{})};
+      Object.assign(change,{date,reason});
+    }
+    state.savingScheduleChange=true;render();
     try{
-      await api("/api/school-schedule",{method:"PATCH",body:JSON.stringify(body)});
+      const result=await api("/api/school-schedule",{method:"PATCH",body:JSON.stringify(body)});
       state.schedulePreview=null;await loadSchedule();state.scheduleChange=null;
-      if(!editing)state.scheduleExceptionDate=date;
-      toast(editing?"✅ 已更新課表結束日":change.action==="restore"?(change.standaloneCancellation?"✅ 已撤銷停課註記":"✅ 已取消停課，恢復原訂上課"):"✅ 已設定單日停課，家長可查詢停課原因");
+      if(adding){
+        toast(result.count?`✅ 已新增 ${result.count} 堂固定課程`:"所選日期已有相同課程");
+      }else{
+        if(!editing)state.scheduleExceptionDate=date;
+        toast(editing?"✅ 已更新課表結束日":change.action==="restore"?(change.standaloneCancellation?"✅ 已撤銷停課註記":"✅ 已取消停課，恢復原訂上課"):"✅ 已設定單日停課，家長可查詢停課原因");
+      }
     }catch(e){toast("❌ "+e.message)}
-    finally{state.savingScheduleChange=false;render();requestAnimationFrame(()=>document.getElementById(state.scheduleChange?"scheduleChangeForm":editing?"schoolScheduleList":"scheduleExceptionHistory")?.scrollIntoView({block:"start",behavior:"smooth"}))}
+    finally{state.savingScheduleChange=false;render();requestAnimationFrame(()=>document.getElementById(state.scheduleChange?"scheduleChangeForm":editing||adding?"schoolScheduleList":"scheduleExceptionHistory")?.scrollIntoView({block:"start",behavior:"smooth"}))}
   };
 
   const scheduleHeaders=["courseType","courseName","groupName","recurrence","weekday","startDate","endDate","sessionDate","startTime","endTime","location","note"];
