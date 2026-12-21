@@ -43,7 +43,7 @@ test("saving encouragement persists first and notifies both mapped parents, incl
  const h=harness(),result=await h.post(h.input({parentEmail:"attacker@example.test",teacherName:"冒名老師"}));
  assert.equal(result.status,200);assert.equal(result.jsonBody.notification.status,"accepted");assert.equal(h.rows("tenantPracticeFeedback").size,1);assert.equal(h.pushes.length,2);assert.equal(h.mails.length,0);
  assert.deepEqual(h.lookups.map(x=>x.email).sort(),["one@example.test","two@example.test"]);
- for(const push of h.pushes){assert.match(push.text,/甲同學，你的努力被看見了！/);assert.match(push.text,/陳老師：🌟 很棒喔/);assert.match(push.text,/這週練習很穩定，繼續保持！/);assert.match(push.text,/不影響成績/);assert.equal(push.options.accessToken,"token-school-a");assert.ok(push.options.retryKey)}
+ for(const push of h.pushes){assert.match(push.text,/^【LAB｜自主練習｜老師的鼓勵】\n甲同學，老師看見你主動練琴的用心，繼續加油！/);assert.match(push.text,/陳老師：🌟 很棒喔/);assert.match(push.text,/這週練習很穩定，繼續保持！/);assert.match(push.text,/不影響成績/);assert.equal(push.options.accessToken,"token-school-a");assert.ok(push.options.retryKey)}
  const feedback=[...h.rows("tenantPracticeFeedback").values()][0];assert.equal(feedback.teacherName,"陳老師");assert.equal(feedback.comment,h.input().comment);assert.equal(result.jsonBody.monthCount,1);assert.equal(h.rows("tenantPracticeMonthlyEvaluation").size,0);assert.equal(h.rows("tenantPractice").size,0);
 });
 test("each parent's channel is independent: an accepted LINE skips mail and an unbound parent receives fallback mail",async()=>{
@@ -90,9 +90,10 @@ test("Production encouragement notifies the student's mapped parents without LAB
  const result=await h.post();assert.equal(result.status,200);assert.equal(result.jsonBody.notification.status,"accepted");assert.equal(h.pushes.length,2);
  await h.post();assert.equal(h.pushes.length,2);assert.equal(h.rows("tenantPracticeMonthlyEvaluation").size,0);
  assert.ok(h.pushes.every(push=>push.options.accessToken==="token-school-a"));
- assert.match(h.pushes[0].text,/【老師的日常鼓勵】/);assert.doesNotMatch(JSON.stringify(h.pushes),/【LAB|lineuat|icy-ocean/);
+ assert.match(h.pushes[0].text,/^【自主練習｜老師的鼓勵】\n甲同學，老師看見你主動練琴的用心，繼續加油！/);assert.doesNotMatch(JSON.stringify(h.pushes),/【LAB|lineuat|icy-ocean/);
  const fallback=harness({production:true});fallback.unbound.add("two@example.test");
  assert.equal((await fallback.post()).jsonBody.notification.status,"mixed_sent");assert.equal(fallback.mails.length,1);
+ assert.equal(fallback.mails[0].content.subject,"自主練習｜老師的鼓勵");
  assert.doesNotMatch(JSON.stringify(fallback.mails),/【LAB|lineuat|icy-ocean/);
 });
 
