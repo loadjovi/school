@@ -1,7 +1,11 @@
 import {createHash,randomUUID} from 'node:crypto';
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const attendanceFollowupPartition=(schoolId,date)=>String(schoolId)+'|'+date;
-export function attendanceFollowupIdentity(date,row){return {followupId:hash([date,row.studentId,row.classType,row.groupName||'',row.section||'']),recordVersion:hash([row.rowKey||'',row.createdAt||'',row.status||''])}}
+export function attendanceFollowupIdentity(date,row){
+ const identity=[date,row.studentId,row.classType,row.groupName||'',row.section||''];
+ if(row.classType==='ensemble'&&row.sessionId)identity.push(row.sessionId);
+ return {followupId:hash(identity),recordVersion:hash([row.rowKey||'',row.createdAt||'',row.status||''])};
+}
 export function schoolAcknowledgement(saved,version){
  const current=saved?.state==='acknowledged'&&saved.recordVersion===version;
  const active=current&&saved.acknowledgedRole==='school';
