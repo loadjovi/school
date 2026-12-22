@@ -294,8 +294,10 @@
       const groups=Array.isArray(state.me.ensembleGroups)?state.me.ensembleGroups.filter(x=>["A","B"].includes(x)):[],g=groups[Math.min(window.__ensembleGroupIndex||0,Math.max(groups.length-1,0))];
       if(!g)return;
       const date=document.getElementById("eDate")?.value||new Date().toLocaleDateString("sv-SE");
-      url="/api/ensemble-attendance?sessionDate="+encodeURIComponent(date)+"&groupName="+encodeURIComponent(g);
-      current=state.ensembleExisting;key=[date,g].join("|");
+      if(state.ensembleRequiresSelection||state.ensembleSessionLoading)return;
+      const sessionId=state.ensembleSessionId||"";
+      url="/api/ensemble-attendance?sessionDate="+encodeURIComponent(date)+"&groupName="+encodeURIComponent(g)+(sessionId?"&sessionId="+encodeURIComponent(sessionId):"");
+      current=state.ensembleExisting;key=[date,g,sessionId].join("|");
     }else{
       const date=state.comprehensiveDate||document.getElementById("cmpDate")?.value||new Date().toLocaleDateString("sv-SE");
       url="/api/comprehensive-attendance?sessionDate="+encodeURIComponent(date);current=state.comprehensiveExisting;key=date;
@@ -305,7 +307,10 @@
       const d=await api(url);
       if(attendanceSyncSignature(d)!==attendanceSyncSignature(current)){
         if(p==="section"){state.sectionExisting=d;state.sectionExistingKey=key}
-        else if(p==="ensemble"){state.ensembleExisting=d;state.ensembleExistingKey=key}
+        else if(p==="ensemble"){
+          if(typeof window.applyEnsembleAttendanceRead==="function"&&!window.applyEnsembleAttendanceRead(d))return;
+          state.ensembleExisting=d;state.ensembleExistingKey=key;
+        }
         else state.comprehensiveExisting=d;
         render();
         const notice=[p,d.lastSavedAt,d.recordedBy].join("|");
