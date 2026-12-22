@@ -2,13 +2,15 @@ import { app } from "@azure/functions";
 import { getTenantContext, ensureStudentAccess, getStudentIdAliases, json } from "../lib/auth.js";
 import { listByStudent, getStudentMaster, activityStudentId } from "../lib/storage.js";
 import { uniquePracticeRows, qualifiedPracticeDates, PRACTICE_QUALIFIED_MINUTES } from "../lib/practiceRecords.js";
-import { resolveSchoolCourses } from "./schoolSchedule.js";
+import { resolveSchoolCourses, ensembleRecordMatchesCourse } from "./schoolSchedule.js";
 function taipeiDate(){return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date())}
 function latestForDate(rows,date){return [...(rows||[])].filter(x=>String(x.eventDate||"").slice(0,10)===date).sort((a,b)=>String(b.createdAt||"").localeCompare(String(a.createdAt||"")))[0]||null}
 async function todayCoursesFor(schoolId,student,date,sectionRows,ensembleRows,comprehensiveRows){
   const schedules=await resolveSchoolCourses(schoolId,date,student),rowMap={section:sectionRows,ensemble:ensembleRows,comprehensive:comprehensiveRows};
   return schedules.map(x=>{
-    const r=latestForDate(rowMap[x.courseType]||[],date),ex=x.exception||null,cancelled=x.effectiveStatus==="cancelled";
+    const rows=rowMap[x.courseType]||[];
+    const candidates=x.courseType==="ensemble"?rows.filter(row=>ensembleRecordMatchesCourse(row,x,schedules,student?.groupName)):rows;
+    const r=latestForDate(candidates,date),ex=x.exception||null,cancelled=x.effectiveStatus==="cancelled";
     return {key:x.courseType,label:x.courseName,time:`${x.startTime}–${x.endTime}`,location:String(x.location||""),status:cancelled?"cancelled":r?String(r.status||""):"",recorded:cancelled||!!r,cancelled,reason:ex?.reason||"",scheduleId:x.scheduleId};
   });
 }
@@ -21,7 +23,7 @@ async function rowsForAliases(key,aliases,start,end,schoolId){
       ?[studentId,String(row.rowKey||"")].join("|")
       :key==="privateLesson"
         ?[studentId,String(row.eventDate||""),classType,sessionId||String(row.rowKey||"")].join("|")
-        :[String(row.eventDate||""),classType,String(row.groupName||""),String(row.section||"")].join("|");
+        :[String(row.eventDate||""),classType,String(row.groupName||""),String(row.section||""),key==="ensemble"?sessionId:""].join("|");
     const old=latest.get(dedupe),stamp=`${String(row.createdAt||"")}|${String(row.rowKey||"")}`,oldStamp=old?`${String(old.createdAt||"")}|${String(old.rowKey||"")}`:"";
     if(!old||stamp>=oldStamp)latest.set(dedupe,row);
   }
