@@ -118,7 +118,14 @@
     }));
     const sectionGroup=normGroup(sectionCourse?.groupName||"");
     const hasTodaySection=!!sectionCourse;
-    const hasTodayEnsemble=todayCourses.some(x=>String(x.courseType)==="ensemble"&&(!x.groupName||String(x.groupName)==="ALL"||String(x.groupName).split(",").map(normGroup).some(g=>ensembleGroups.map(normGroup).includes(g))));
+    const ensembleApplies=(course,g)=>{
+      const groups=String(course.groupName||"").split(",").map(normGroup);
+      return !course.groupName||groups.includes("ALL")||groups.includes(normGroup(g));
+    };
+    const scheduledEnsembles=todayCourses.filter(x=>x.courseType==="ensemble"&&ensembleGroups.some(group=>ensembleApplies(x,group)))
+      .sort((a,b)=>String(a.startTime||"").localeCompare(String(b.startTime||"")));
+    const ensembleLessons=scheduledEnsembles.filter(x=>!["cancelled","rescheduled"].includes(x.effectiveStatus));
+    const hasTodayEnsemble=ensembleLessons.length>0;
     const hasTodayComprehensive=comprehensive&&todayCourses.some(x=>String(x.courseType)==="comprehensive");
     if(state.teacherTodayStatusDate!==date||state.teacherLearningEvaluationMonth!==date.slice(0,7))setTimeout(()=>loadTeacherTodayStatus(date),0);
     const todayRecords=(state.teacherTodayStatus?.records||[]).filter(x=>String(x.eventDate)===date);
@@ -129,20 +136,35 @@
     const loadedSectionKey=[date,sectionGroup,String(activeSection?.section||"")].join("|");
     const mergedRosterReady=state.sectionSessionKey===loadedSectionKey&&Array.isArray(state.sectionSessionMerges)&&state.sectionSessionMerges.length>0;
     const sectionExpected=hasTodaySection?(mergedRosterReady?state.sectionSessionRoster.length:assignmentStudents(sectionGroup)):0;
-    const ensembleExpected=hasTodayEnsemble?(state.teacherTodayStatus?.items||[]).filter(x=>ensembleGroups.includes(String(x.groupName))).length:0;
+
+    const ensembleProgress=ensembleLessons.map(lesson=>{
+      const roster=(state.teacherTodayStatus?.items||[]).filter(student=>
+        ensembleGroups.includes(String(student.groupName))&&ensembleApplies(lesson,student.groupName));
+      const rows=scoped("ensemble","").filter(row=>{
+        if(row.status==="cancelled"||!ensembleGroups.includes(String(row.groupName))||!ensembleApplies(lesson,row.groupName))return false;
+        if(row.sessionId)return row.sessionId===lesson.scheduleId;
+        if(row.startTime)return row.startTime===lesson.startTime&&row.endTime===lesson.endTime;
+        return scheduledEnsembles.find(course=>ensembleApplies(course,row.groupName))===lesson;
+      });
+      return {expected:roster.length,recorded:new Set(rows.map(row=>String(row.studentId||"")).filter(Boolean)).size,
+        time:[lesson.startTime,lesson.endTime].filter(Boolean).join("–")};
+    });
+    const ensembleTotals=ensembleProgress.reduce((sum,row)=>({expected:sum.expected+row.expected,recorded:sum.recorded+row.recorded}),{expected:0,recorded:0});
+    const ensembleTimes=ensembleProgress.map(row=>row.time).filter(Boolean).join("、");
+
     const comprehensiveExpected=hasTodayComprehensive?(state.teacherTodayStatus?.items||[]).length:0;
     const privateExpected=c.private?(state.me?.privateStudents||state.me?.privateStudentIds||[]).length:0;
     const taskRows=[];
     const addTask=(title,p)=>{if(!p||!p.expected)return;const left=Math.max(0,p.expected-p.recorded);taskRows.push({title,done:left===0,text:left===0?`已完成 ${p.recorded}/${p.expected}`:p.recorded?`尚有 ${left} 人未完成 (${p.recorded}/${p.expected})`:`尚未點名 0/${p.expected}`})};
     if(c.section&&hasTodaySection)addTask(sectionGroup+"團分部課",mergedRosterReady?{expected:sectionExpected,recorded:state.sectionSessionLoaded}:progress("section",sectionGroup,sectionExpected));
-    if(c.ensemble&&hasTodayEnsemble)addTask("A／B團合奏課",progress("ensemble","",ensembleExpected));
+    if(c.ensemble)for(const row of ensembleProgress)addTask(["A／B團合奏課",row.time].filter(Boolean).join("｜"),row);
     if(hasTodayComprehensive)addTask("弦樂團體課",progress("comprehensive","",comprehensiveExpected));
     for(const x of todayTraining)addTask(x.title||"週六加練",{expected:x.expected,recorded:x.recorded});
     const completedTasks=taskRows.filter(x=>x.done).length,totalTasks=taskRows.length,pct=totalTasks?Math.round(completedTasks/totalTasks*100):100;
     const taskHtml=taskRows.length?taskRows.map(x=>`<div class="item" style="padding:10px 12px"><div><b>${x.done?"✅":"🔴"} ${esc(x.title)}</b><small>${esc(x.text)}</small></div></div>`).join(""):`<div class="notice">${c.privateOnly?"請先建立個別課預約，上課後再送家長確認。":"今天沒有需要固定點名的團體課；個別課請先建立預約，上課後再送家長確認。"}</div>`;
     const teachingCards=[
       courseCard("section","🎼",sectionGroup?sectionGroup+"團分部課":"分部課",sectionGroup?todayName+"｜依老師設定的團別＋分部帶入學生點名":"",c.section&&hasTodaySection,mergedRosterReady?{expected:sectionExpected,recorded:state.sectionSessionLoaded}:progress("section",sectionGroup,sectionExpected),sectionGroup,date),
-      courseCard("ensemble","🎻","A／B團合奏課","今天 12:30–13:20｜依老師設定的 A／B 團帶入學生",c.ensemble&&hasTodayEnsemble,progress("ensemble","",ensembleExpected)),
+      courseCard("ensemble","🎻","A／B團合奏課",ensembleTimes?"今天 "+ensembleTimes:"依老師設定的 A／B 團帶入學生",c.ensemble&&hasTodayEnsemble,ensembleTotals),
       courseCard("comprehensive","🎶","弦樂團體課（綜合課）","今天 08:45–10:15｜A／B／儲備團共同參加",hasTodayComprehensive,progress("comprehensive","",comprehensiveExpected))
     ].filter(Boolean).join("");
     const trainingCards=todayTraining.map(x=>`<button class="item" style="width:100%;text-align:left;background:#fff;cursor:pointer" onclick="openTrainingAttendance('${esc(x.eventId)}')"><div><b>🏆 ${esc(x.title)} <span class="badge ${x.expected&&x.recorded>=x.expected?"good":"warn"}">${x.recorded}/${x.expected} 已點名</span></b><small>${esc(x.eventDate)} ${esc(x.startTime)}–${esc(x.endTime)}｜${esc(x.targetGroups)} 團</small></div><span style="font-size:22px">›</span></button>`).join("");
