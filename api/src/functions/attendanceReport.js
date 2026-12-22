@@ -1,17 +1,15 @@
 import {emailConfigured} from "../lib/tenantEmailConfig.mjs";
-import {schoolAcknowledgement} from "../lib/attendanceFollowup.mjs";
+import {attendanceFollowupIdentity,schoolAcknowledgement} from "../lib/attendanceFollowup.mjs";
 import { app } from "@azure/functions";
 import { TableClient } from "@azure/data-tables";
-import { createHash } from "node:crypto";
 import { getTenantContext, getStudentAliasInfo, json } from "../lib/auth.js";
 import { ensureTenantTables, listActivityRange, activityStudentId, listStudentMaster, getTeacherDirectory, getTeacherProfile, listUserStudentMappings } from "../lib/storage.js";
 import { getSystemSettings, saveSystemSettings } from "../lib/settings.js";
-import { resolveSchoolCourses } from "./schoolSchedule.js";
+import { resolveSchoolCourses, ensembleRecordMatchesCourse } from "./schoolSchedule.js";
 import { sectionRecorderSummary } from "../lib/sectionRecorderSummary.js";
 
 // School-teacher acknowledgement is recorded separately from the instructor's
 // original absence. A later attendance revision reopens the followup.
-const followupDigest=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const followupPartition=(schoolId,date)=>String(schoolId)+"|"+date;
 async function followupTable(){
  const conn=process.env.STORAGE_CONNECTION_STRING;
@@ -65,7 +63,7 @@ async function listRange(key,start,end,allowedIds,schoolId,canonicalCache){
     const privateSessionKey=row.sessionId||[row.studentId,row.eventDate,String(e.startTime||""),String(e.endTime||""),String(e.teacher||"").trim().toLowerCase()].join("|");
     const dedupeKey=key==="privateLesson"
       ?[row.studentId,row.eventDate,row.classType,privateSessionKey].join("|")
-      :[row.studentId,row.eventDate,row.classType,row.groupName,row.section].join("|");
+      :[row.studentId,row.eventDate,row.classType,row.groupName,row.section,row.classType==="ensemble"?row.sessionId:""].join("|");
     const old=latest.get(dedupeKey);
     const stamp=`${row.createdAt}|${row.rowKey}`,oldStamp=old?`${old.createdAt}|${old.rowKey}`:"";
     if(!old||stamp>=oldStamp)latest.set(dedupeKey,row);
@@ -182,7 +180,7 @@ async function collectDaily(key,date,schoolId){
     const privateSessionKey=row.sessionId||[rawStudentId,row.eventDate,row.startTime,row.endTime,row.teacher.trim().toLowerCase()].join("|");
     const d=key==="privateLesson"
       ?[rawStudentId,row.eventDate,row.classType,privateSessionKey].join("|")
-      :[rawStudentId,row.eventDate,row.classType,row.groupName,row.section].join("|");
+      :[rawStudentId,row.eventDate,row.classType,row.groupName,row.section,row.classType==="ensemble"?row.sessionId:""].join("|");
     const old=latest.get(d),stamp=`${row.createdAt}|${row.rowKey}`,oldStamp=old?`${old.createdAt}|${old.rowKey}`:"";
     if(!old||stamp>=oldStamp)latest.set(d,row);
   }
@@ -235,7 +233,8 @@ app.http("dailyFollowup",{
     const matchesSchedule=(row,s)=>{
       if(String(row.classType||"")!==String(s.courseType||""))return false;
       const groups=targetGroups(s.groupName);
-      if(groups.length&&!groups.includes(normGroup(row.groupName)))return false;
+      if(groups.length&&!groups.includes("ALL")&&!groups.includes(normGroup(row.groupName)))return false;
+      if(s.courseType==="ensemble"&&!ensembleRecordMatchesCourse(row,s,scheduleCourses))return false;
       if(s.courseType==="section"&&String(s.section||"").trim()&&String(row.section||"").trim()!==String(s.section||"").trim())return false;
       return true;
     };
@@ -305,14 +304,14 @@ app.http("dailyFollowup",{
       const byCourse=new Map();
       for(const r of rows){
         if(groupSchedules.some(s=>String(s.effectiveStatus||"active")==="active"&&matchesSchedule(r,s)))continue;
-        const key=[type,normGroup(r.groupName),String(r.section||"")].join("|");
+        const key=[type,normGroup(r.groupName),String(r.section||""),type==="ensemble"?r.sessionId:""].join("|");
         if(!byCourse.has(key))byCourse.set(key,[]);
         byCourse.get(key).push(r);
       }
       for(const [key,rows2] of byCourse){
         const first=rows2[0]||{},groups=first.groupName?[normGroup(first.groupName)]:[];
         const label=["臨時／補課",groups.length?groups.join("、")+"團":"",defaultLabel[type],type==="section"&&first.section?first.section:""].filter(Boolean).join("｜");
-        pushCourse("actual|"+key,label,groups,rows2.filter(x=>x.status!=="cancelled").length,rows2,"依實際點名",{scheduleStatus:"actual"});
+        pushCourse("actual|"+key,label,groups,rows2.filter(x=>x.status!=="cancelled").length,rows2,first.startTime?`${first.startTime}–${first.endTime}`:"依實際點名",{scheduleStatus:"actual"});
       }
     }
     if(privateRows.length){
@@ -382,7 +381,7 @@ app.http("dailyFollowup",{
     const latest=new Map();
     for(const r of raw){
       const studentId=await canonicalDailyId(r.rawStudentId,students,canonicalCache,schoolId),row={...r,studentId};
-      const k=[studentId,row.eventDate,row.classType,row.groupName,row.section].join("|");
+      const k=[studentId,row.eventDate,row.classType,row.groupName,row.section,row.classType==="ensemble"?row.sessionId:""].join("|");
       const old=latest.get(k),stamp=`${row.createdAt}|${row.rowKey}`,oldStamp=old?`${old.createdAt}|${old.rowKey}`:"";
       if(!old||stamp>=oldStamp)latest.set(k,row);
     }
@@ -390,9 +389,8 @@ app.http("dailyFollowup",{
     const items=[];
     for(const r of latest.values()){
       const s=students.get(String(r.studentId))||{studentId:r.studentId,name:`學生 ${r.studentId}`,grade:"",groupName:r.groupName,section:r.section||"待確認",instrument:""};
-      const followupId=followupDigest([date,r.studentId,r.classType,r.groupName||"",r.section||""]);
-      const recordVersion=followupDigest([r.rowKey||"",r.createdAt||"",r.status||""]);
-      items.push({date:r.eventDate,classType:r.classType,studentId:r.studentId,name:s.name,grade:s.grade,groupName:r.groupName||s.groupName,section:r.classType==="ensemble"?"四分部合班":r.section||s.section||"待確認",instrument:s.instrument,status:r.status,teacherName:await dailyTeacherName(r.teacher,teacherCache,schoolId),teacherEmail:r.teacher,followupId,recordVersion});
+      const {followupId,recordVersion}=attendanceFollowupIdentity(date,r);
+      items.push({date:r.eventDate,classType:r.classType,studentId:r.studentId,name:s.name,grade:s.grade,groupName:r.groupName||s.groupName,section:r.classType==="ensemble"?(r.startTime?`${r.startTime}–${r.endTime}`:"四分部合班"):r.section||s.section||"待確認",instrument:s.instrument,status:r.status,teacherName:await dailyTeacherName(r.teacher,teacherCache,schoolId),teacherEmail:r.teacher,followupId,recordVersion});
     }
     items.sort((x,y)=>String(x.classType).localeCompare(String(y.classType))||String(x.groupName).localeCompare(String(y.groupName),"zh-Hant")||String(x.section).localeCompare(String(y.section),"zh-Hant")||String(x.name).localeCompare(String(y.name),"zh-Hant"));
     const followups=await followupTable();
