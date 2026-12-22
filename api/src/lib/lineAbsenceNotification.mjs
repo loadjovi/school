@@ -27,7 +27,8 @@ export function lineAbsenceMessage({date,items=[],actorName="",appUrl="",platfor
   ];
   students.forEach((item,index)=>{
     const course=item.classType==="training"&&item.eventTitle?`訓練／加練（${clean(item.eventTitle,50)}）`:classLabel[item.classType]||clean(item.classType,30);
-    const parts=[clean(item.name,60),item.groupName?`${clean(item.groupName,20)}團`:"",clean(item.section,40),course].filter(Boolean);
+    const time=item.startTime?[clean(item.startTime,5),clean(item.endTime,5)].filter(Boolean).join("–"):"";
+    const parts=[clean(item.name,60),item.groupName?`${clean(item.groupName,20)}團`:"",clean(item.section,40),course,time].filter(Boolean);
     lines.push(`${index+1}. ${parts.join("｜")}`);
   });
   if(actorName)lines.push("",`點名人員：${clean(actorName,80)}`);
