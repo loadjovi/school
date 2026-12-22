@@ -76,3 +76,33 @@ test("training attendance requires all roster entries in the server readback bef
   assert.equal(state.teacherTodayStatusDate,"");
   assert.match(root.innerHTML,/伺服器已確認儲存/);
 });
+
+test("teacher selects and verifies the exact ensemble session on a day with two lessons",async()=>{
+  const students=[{studentId:"s1",name:"甲",groupName:"A"}];
+  const sessions=[{sessionId:"noon",startTime:"12:30",endTime:"13:20"},{sessionId:"evening",startTime:"17:40",endTime:"18:30"}];
+  const state={me:{ensembleGroups:["A"],capabilities:{ensemble:true}},students,page:"teacherHome",ensembleSessionDate:"2032-01-06"};
+  const posts=[],reads=[];
+  const context={...base,state,sectionPage:()=>"",ensemblePage:()=>"",go:async()=>{},api:async(url,options)=>{
+    if(options?.method==="POST"){
+      const submitted=JSON.parse(options.body);
+      posts.push(submitted);
+      return {ok:true,count:submitted.items.length,sessionId:submitted.sessionId};
+    }
+    const sessionId=new URL(url,"https://example.test").searchParams.get("sessionId");
+    reads.push(sessionId);
+    return {sessionDate:"2032-01-06",groupName:"A",sessionId,sessions,requiresSessionSelection:!sessionId,
+      items:sessionId==="evening"?(posts.at(-1)?.items||[]):[]};
+  }};
+  context.window=context;
+  runInNewContext(source("attendance-edit"),context);
+  await context.go("ensemble");
+  await context.saveEnsemble();
+  assert.equal(posts.length,0);
+  assert.match(context.ensemblePage(),/上課時段/);
+  await context.changeEnsembleAttendanceSession("evening");
+  context.setEnsembleStatus("s1","leave");
+  await context.saveEnsemble();
+  assert.equal(posts[0].sessionId,"evening");
+  assert.equal(reads.at(-1),"evening");
+  assert.match(state.ensembleSaveFeedback.message,/17:40–18:30/);
+});
