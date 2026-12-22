@@ -212,3 +212,23 @@ test("ordinary teacher role cannot invoke administrator master loading or proxy 
  const h=harness({role:"teacher",master:students});h.mount();await h.reloadRoster();await h.load();await h.save();h.change("groupName","B");
  assert.equal(h.calls.length,0);assert.equal(h.html,"");assert.equal(h.state.adminAttendanceAssist.groupName,"A");
 });
+
+test("admin attendance requires a selected time before loading or saving a second ensemble on the same date",async()=>{
+ const h=harness();
+ const slots=[{sessionId:"midday",startTime:"12:30",endTime:"13:20"},{sessionId:"evening",startTime:"17:40",endTime:"18:30"}];
+ h.respond((url,options)=>url==="/api/student-master"?{items:students}:
+   options.method==="POST"?{ok:true}:url.includes("sessionId=evening")?
+     {sessionId:"evening",sessions:slots,items:[]}:{requiresSessionSelection:true,sessions:slots,items:[]});
+ h.start();await settle();
+ await h.load();
+ assert.match(h.html,/請選擇要點名的上課時段/);
+ assert.doesNotMatch(h.html,/admAtt_a-unbound/);
+ await h.save();
+ assert.equal(h.calls.filter(x=>x.options.method==="POST").length,0);
+ h.change("sessionId","evening");await settle();
+ assert.match(h.html,/17:40–18:30/);
+ assert.match(h.html,/admAtt_a-unbound/);
+ await h.save();
+ const post=h.calls.find(x=>x.options.method==="POST");
+ assert.equal(JSON.parse(post.options.body).sessionId,"evening");
+});

@@ -19,8 +19,15 @@ function backend(){
       updateEntity:async(e,mode,options)=>{const old=rows[name].get(key(e));if(conflict||options.etag!==old?.etag)throw {statusCode:412};rows[name].set(key(e),{...(mode==="Merge"?old:{}),...e,etag:"v2"})},
       upsertEntity:async e=>rows[name].set(key(e),e),
       submitTransaction:async actions=>{
-        if(conflict||actions.some(([operation,e])=>operation!=="create"||rows[name].has(key(e))))throw {statusCode:409};
-        for(const [,e] of actions)rows[name].set(key(e),{...e,etag:"v1"});
+        if(conflict)throw {statusCode:409};
+        const draft=new Map(rows[name]);
+        for(const [operation,e,mode,options] of actions){
+          const rowId=key(e),prior=draft.get(rowId);
+          if(operation==="create"&&prior)throw {statusCode:409};
+          if(operation==="update"&&(!prior||prior.etag!==options?.etag))throw {statusCode:412};
+          draft.set(rowId,{...(mode==="Merge"?prior:{}),...e,etag:"changed"});
+        }
+        rows[name]=draft;
       }
     })};
   const source=readFileSync(new URL("../src/functions/schoolSchedule.js",import.meta.url),"utf8").replace(/^import .*;\n/gm,"").replace(/^export \{.*\};?$/gm,"").replace(/^export /gm,"");
@@ -201,4 +208,52 @@ test("dated lessons can be extended across a year without replacing the live sch
   b.setConflict();
   assert.equal((await b.request({...add,sessionDates:["2032-01-27","2032-02-03"]})).status,409);
   assert.equal(b.rows.tenantSchedule.size,5,"a rejected batch leaves all lessons untouched");
+});
+
+function conversionFixture(b){
+  const sourceDays=[["A",1],["B",2],["A",3],["B",4]];
+  const scheduleIds=sourceDays.map(([group,weekday])=>{
+    const id=group+weekday;
+    b.rows.tenantSchedule.set("school-a/"+id,{...b.course,rowKey:id,courseName:group+"團分部課",groupName:group,weekday,
+      startDate:"2031-09-01",endDate:"2032-01-20",startTime:"17:40",endTime:"18:30"});
+    return id;
+  });
+  const templateId="existing-noon";
+  b.rows.tenantSchedule.set("school-a/"+templateId,{...b.course,rowKey:templateId,recurrence:"date",courseType:"ensemble",
+    courseName:"A、B團合奏課",groupName:"A,B",sessionDate:"2031-12-23",startDate:"",endDate:"",startTime:"12:30",endTime:"13:20",
+    location:"團練教室"});
+  return {action:"convertSectionsToEnsemble",templateId,scheduleIds,fromDate:"2031-12-22",throughDate:"2032-01-20"};
+}
+test("switching four weekly sectional slots preserves historical classes, noon rehearsals, and the active semester",async()=>{
+  const b=backend(),change=conversionFixture(b);
+  const stateBefore=new Map(b.rows.tenantScheduleState),exceptionsBefore=new Map(b.rows.tenantScheduleException);
+  b.setAccess({role:"teacher"});assert.equal((await b.request(change)).status,403);
+  b.setAccess({role:"admin",email:"admin@example.org"});
+  assert.equal((await b.request({...change,throughDate:"2032-01-21"})).status,409);
+  const response=await b.request(change);
+  assert.equal(response.status,200);assert.equal(response.jsonBody.count,4);
+  const getCourses=(date,group)=>b.context.resolveSchoolCourses("school-a",date,{groupName:group});
+  const classes=async(date,group)=>(await getCourses(date,group)).map(row=>[row.courseType,row.startTime]).sort();
+  assert.equal(JSON.stringify(await classes("2031-12-15","A")),JSON.stringify([["section","17:40"]]));
+  assert.equal(JSON.stringify(await classes("2031-12-23","B")),JSON.stringify([["ensemble","12:30"],["ensemble","17:40"]]));
+  assert.equal(JSON.stringify(await classes("2032-01-20","A")),JSON.stringify([["ensemble","17:40"]]));
+  assert.equal((await classes("2032-01-21","B")).length,0);
+  assert.equal((await classes("2031-12-23","儲備")).length,0);
+  assert.deepEqual(b.rows.tenantScheduleState,stateBefore);
+  assert.deepEqual(b.rows.tenantScheduleException,exceptionsBefore);
+  assert.equal((await b.request(change)).status,200);
+  assert.equal(b.audits.length,1,"retrying a committed conversion does not duplicate rules");
+});
+
+test("a concurrent schedule update or existing cancellation prevents a partial conversion",async()=>{
+  const changing=backend(),change=conversionFixture(changing);
+  const original=new Map(changing.rows.tenantSchedule);
+  changing.setConflict();
+  assert.equal((await changing.request(change)).status,409);
+  assert.deepEqual(changing.rows.tenantSchedule,original);
+  const cancelled=backend(),input=conversionFixture(cancelled);
+  cancelled.rows.tenantScheduleException.set("school-a/A1|2031-12-22",{...cancelled.exception,
+    scheduleId:"A1",rowKey:"A1|2031-12-22",sessionDate:"2031-12-22"});
+  assert.equal((await cancelled.request(input)).status,409);
+  assert.equal(cancelled.rows.tenantSchedule.get("school-a/A1").endDate,"2032-01-20");
 });

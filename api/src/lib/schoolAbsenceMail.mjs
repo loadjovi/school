@@ -18,15 +18,20 @@ const allowed=new Set(["section","ensemble","comprehensive"]);
 let ready=false;
 const hash=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 export const schoolAbsenceLogPartition=schoolId=>tenantSchoolPartition(schoolId);
-export function schoolAbsenceKey({date,studentId,classType,groupName,section},recipient){
- return hash([date,studentId,classType,groupName||"",classType==="section"?section||"":"",email(recipient)]);
+function absenceIdentity({date,studentId,classType,groupName,section,sessionId}){
+ const fields=[date,studentId,classType,groupName||"",classType==="section"?section||"":""];
+ if(classType==="ensemble"&&sessionId)fields.push(sessionId);
+ return fields;
+}
+export function schoolAbsenceKey(item,recipient){
+ return hash([...absenceIdentity(item),email(recipient)]);
 }
 export function absenceNotificationCandidates(items=[]){
  // Caller passes the saved, validated roster rather than arbitrary user names.
  const byKey=new Map();
  for(const item of items){
   if(item.status!=="absent"||(!allowed.has(item.classType)&&!(typeof lineFirstLabEnabled==="function"&&lineFirstLabEnabled()&&item.classType==="training"))||!item.studentId)continue;
-  const key=hash([item.date,item.studentId,item.classType,item.groupName||"",item.classType==="section"?item.section||"":""]);
+  const key=hash(absenceIdentity(item));
   if(!byKey.has(key))byKey.set(key,item);
  }
  return [...byKey.values()];
@@ -65,7 +70,7 @@ export function schoolAbsenceMailContent({date,students,appUrl,schoolName="學�
   date+" 弦樂團課程有 "+students.length+" 筆新登記的學生缺席紀錄，請登入「校方出缺勤」確認學生狀況。",
   "",
   ...students.map(x=>[truncate(x.name,60),classLabel[x.classType]||x.classType,
-   truncate(x.groupName,20),truncate(x.section,40)].filter(Boolean).join("｜")),
+   truncate(x.groupName,20),truncate(x.section,40),x.startTime?[truncate(x.startTime,5),truncate(x.endTime,5)].filter(Boolean).join("–"):""].filter(Boolean).join("｜")),
   "",
   "請逐筆核對後點選「標記已知悉」，並視需要註記追蹤情形。",
   "提醒：本郵件僅表示系統偵測到缺席；不代表學校已完成確認或通知家長。",
@@ -101,6 +106,7 @@ export async function dispatchSchoolAbsenceEmails({schoolId,date,items=[],actor=
     schoolId:sid,eventDate:date,studentId:truncate(student.studentId,100),
     studentName:truncate(student.name,100),groupName:truncate(student.groupName,30),
     section:truncate(student.section,80),classType:student.classType,
+     startTime:truncate(student.startTime,5),endTime:truncate(student.endTime,5),
     recipient,actorEmail:truncate(actor,180),createdAt:now,
     status:"queued",sentAt:"",providerMessageId:"",error:""};
    try{await log.createEntity(row);pending.push(row);created++}

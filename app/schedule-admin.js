@@ -141,6 +141,60 @@
     return `<section class="card course-workflow-heading"><button class="secondary" style="width:auto;margin:0 0 12px;padding:8px 12px" onclick="closeScheduleAdmin()">← 返回課表與行事曆</button><small>課表與行事曆</small><div class="student"><div><h1>${meta.icon} ${meta.title}</h1><p>${meta.description}</p></div><span class="badge ok">${count} 個課程規則</span></div><div class="course-workflow-steps" aria-label="操作步驟">${meta.steps.map((step,index)=>`<span><b>${index+1}</b>${step}</span>`).join("")}</div></section>`;
   }
 
+  function sectionConversionForm(active){
+    const change=state.sectionCourseConversion;
+    if(!change)return "";
+    const sections=active.filter(x=>x.courseType==="section"&&x.recurrence==="weekly");
+    const ensembles=[...new Map(active.filter(x=>x.courseType==="ensemble").map(x=>
+      [[x.groupName,x.courseName,x.location].join("|"),x])).values()];
+    const saving=state.savingScheduleChange?"disabled":"";
+    return `<section class="card" id="sectionCourseConversion">
+      <h2>分部課調整為合奏課</h2>
+      <label for="conversionFromDate">改課起日</label><input id="conversionFromDate" type="date" value="${esc(change.fromDate)}" ${saving}>
+      <label for="conversionThroughDate">改課迄日</label><input id="conversionThroughDate" type="date" value="${esc(change.throughDate)}" ${saving}>
+      <label for="conversionTemplate">合奏課</label><select id="conversionTemplate" ${saving}>
+        ${ensembles.map(x=>`<option value="${esc(x.scheduleId)}" ${change.templateId===x.scheduleId?"selected":""}>${esc(x.courseName)}｜${esc(x.groupName)}${x.location?`｜${esc(x.location)}`:""}</option>`).join("")}
+      </select>
+      <fieldset><legend>選擇要調整的每週分部課</legend>
+        ${sections.map(x=>`<label style="display:block;margin:8px 0"><input type="checkbox" name="conversionSection" value="${esc(x.scheduleId)}" ${change.scheduleIds.includes(x.scheduleId)?"checked":""} ${saving}> ${esc(x.courseName)}｜${esc(weekdayText(x.weekday))}｜${esc(x.startTime)}–${esc(x.endTime)}｜至 ${esc(x.endDate||"未設定")}</label>`).join("")}
+      </fieldset>
+      <p>沿用分部課的星期及時段，套用所選合奏課的團別與地點。改課迄日使用原課表的結束日。</p>
+      <div class="row2"><button class="primary" onclick="submitSectionCourseConversion()" ${saving}>${saving?"正在儲存…":"確認改為合奏課"}</button><button class="secondary" onclick="closeSectionCourseConversion()" ${saving}>取消</button></div>
+    </section>`;
+  }
+
+  window.openSectionCourseConversion=function(){
+    if(state.savingScheduleChange||!isAdmin())return;
+    state.scheduleChange=null;
+    state.sectionCourseConversion={fromDate:"",throughDate:"",templateId:"",scheduleIds:[],schoolId:state.me.schoolId};
+    render();
+    requestAnimationFrame(()=>$("sectionCourseConversion")?.scrollIntoView({block:"start",behavior:"smooth"}));
+  };
+  window.closeSectionCourseConversion=function(){
+    if(state.savingScheduleChange)return;
+    state.sectionCourseConversion=null;
+    render();
+  };
+  window.submitSectionCourseConversion=async function(){
+    const change=state.sectionCourseConversion;
+    if(!change||state.savingScheduleChange||!isAdmin()||change.schoolId!==state.me.schoolId)return;
+    const scheduleIds=[...document.querySelectorAll("#sectionCourseConversion input[name='conversionSection']:checked")].map(input=>input.value);
+    const fromDate=$("conversionFromDate")?.value,throughDate=$("conversionThroughDate")?.value,templateId=$("conversionTemplate")?.value;
+    if(!fromDate||!throughDate||!templateId||!scheduleIds.length){toast("請選擇改課日期、分部課與合奏課");return}
+    const body={action:"convertSectionsToEnsemble",fromDate,throughDate,templateId,scheduleIds};
+    Object.assign(change,body);
+    state.savingScheduleChange=true;
+    render();
+    try{
+      const result=await api("/api/school-schedule",{method:"PATCH",body:JSON.stringify(body)});
+      await loadSchedule();
+      state.sectionCourseConversion=null;
+      state.schedulePreview=null;
+      toast(`✅ 已調整 ${result.count} 個分部課時段為合奏課`);
+    }catch(error){toast("❌ "+error.message)}
+    finally{state.savingScheduleChange=false;render()}
+  };
+
   function scheduleAdmin(){
     const data=state.schoolSchedule||{items:[],exceptions:[],scheduleState:{status:"draft"}},items=data.items||[],exceptions=data.exceptions||[],scheduleState=data.scheduleState||{status:"draft"};
     const active=items.filter(x=>x.status==="active"),isLive=scheduleState.status==="active",preview=state.schedulePreview;
@@ -168,7 +222,7 @@
     }).join(""):'<div class="notice">尚未建立課表，請先回到「固定課表」匯入並啟用。</div>'}</div>`;
     if(task==="merge")return heading+sectionMergeCard();
     if(task==="exceptions")return heading+scheduleList+scheduleChangeForm()+exceptionHistory(exceptions,scheduleById,exceptionLabel);
-    return `${heading}<div class="card hero"><h2>固定課表設定</h2><div class="notice">上學期的每週課程可設定到隔年。請用下方「調整結束日」選擇實際課表期限。整份課表也可下載後以 Excel 編輯並重新匯入。<details style="margin-top:8px"><summary>查看 CSV 星期代碼</summary>weekday：1=週一、2=週二、3=週三、4=週四、5=週五、6=週六、0=週日。上學期的 endDate 可填隔年日期，例如 2027-01-08。</details></div>${statePanel}${legacyWarning}<button class="primary" onclick="downloadSchoolScheduleTemplate()">📥 下載本校課表範本</button><button class="secondary" style="width:100%;margin-top:8px" onclick="document.getElementById('scheduleCsv').click()">📤 匯入課表並預覽</button><input id="scheduleCsv" type="file" accept=".csv,text/csv" style="display:none" onchange="importScheduleCsv(this.files[0])"></div>${previewPanel}${scheduleList}${scheduleChangeForm()}`;
+    return `${heading}<div class="card hero"><h2>固定課表設定</h2><div class="notice">上學期的每週課程可設定到隔年。請用下方「調整結束日」選擇實際課表期限。整份課表也可下載後以 Excel 編輯並重新匯入。<details style="margin-top:8px"><summary>查看 CSV 星期代碼</summary>weekday：1=週一、2=週二、3=週三、4=週四、5=週五、6=週六、0=週日。上學期的 endDate 可填隔年日期，例如 2027-01-08。</details></div>${statePanel}${legacyWarning}${active.some(x=>x.recurrence==="weekly"&&x.courseType==="section")&&active.some(x=>x.courseType==="ensemble")?'<button class="secondary" style="width:100%;margin-top:8px" onclick="openSectionCourseConversion()">分部課調整為合奏課</button>':""}<button class="primary" onclick="downloadSchoolScheduleTemplate()">📥 下載本校課表範本</button><button class="secondary" style="width:100%;margin-top:8px" onclick="document.getElementById('scheduleCsv').click()">📤 匯入課表並預覽</button><input id="scheduleCsv" type="file" accept=".csv,text/csv" style="display:none" onchange="importScheduleCsv(this.files[0])"></div>${sectionConversionForm(active)}${previewPanel}${scheduleList}${scheduleChangeForm()}`;
   }
 
   function showScheduleChange(){

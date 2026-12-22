@@ -36,11 +36,12 @@ test("absence LINE message preserves the supplied canonical name, including legi
 test("all group attendance writes notify only after a new absent transition and isolate LINE failures",()=>{
   for(const name of ["sectionAttendance","ensembleAttendance","comprehensiveAttendance"]){
     const source=read(`api/src/functions/${name}.js`);
-    assert.match(source,/!oldRows\.some\(x=>x\.status==="absent"\)/);
-    const write=Math.max(source.lastIndexOf("createEntity("),source.lastIndexOf("upsertEntity("));
+    assert.match(source,/!oldRows\.some\((?:x|row)=>(?:x|row)\.status==="absent"\)/);
+    const write=Math.max(source.lastIndexOf("createEntity("),source.lastIndexOf("upsertEntity("),source.lastIndexOf("submitTransaction("));
     const dispatch=source.lastIndexOf("dispatchLineAbsenceNotifications({");
     assert.ok(write>=0&&dispatch>write,`${name} must send only after attendance is saved`);
-    assert.match(source,/newAbsences\.map\(x=>\(\{\.\.\.x,status:"absent"\}\)\)/);
+    if(name==="ensembleAttendance")assert.match(source,/newAbsences\.push\([\s\S]+?status:"absent"\}/);
+    else assert.match(source,/newAbsences\.map\(x=>\(\{\.\.\.x,status:"absent"\}\)\)/);
     assert.match(source,/catch\(error\)\{console\.error\("LINE absence notification failed"/);
   }
 });

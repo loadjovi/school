@@ -139,7 +139,7 @@ async function aggregateActivity(key,schoolId,startDate="",endDate="",eventDate=
     const sessionId=String(entity.sessionId||entity.lessonId||"")||[studentId,date,String(entity.startTime||""),String(entity.endTime||""),String(entity.teacherEmail||entity.teacher||"").trim().toLowerCase()].join("|");
     const dedupeKey=key==="privateLesson"
       ?[studentId,date,classType,sessionId].join("|")
-      :[studentId,date,classType,String(entity.groupName||""),String(entity.section||"")].join("|");
+      :[studentId,date,classType,String(entity.groupName||""),String(entity.section||""),key==="ensemble"?String(entity.sessionId||""):""].join("|");
     const stamp=`${String(entity.createdAt||entity.updatedAt||"")}|${String(entity.rowKey||"")}`;
     const old=latest.get(dedupeKey),oldStamp=old?`${String(old.createdAt||old.updatedAt||"")}|${String(old.rowKey||"")}`:"";
     if(!old||stamp>=oldStamp)latest.set(dedupeKey,entity);
@@ -251,7 +251,7 @@ function defaultCourseMinutes(type){return ({section:45,ensemble:50,comprehensiv
 function sessionKeyFor(type,row){
   const date=String(row.eventDate||"");
   if(type==="section")return [date,type,String(row.groupName||""),String(row.mergeTargetSection||row.section||"")].join("|");
-  if(type==="ensemble")return [date,type,String(row.groupName||"")].join("|");
+  if(type==="ensemble")return [date,type,String(row.groupName||""),row.sessionId].filter(Boolean).join("|");
   if(type==="comprehensive")return [date,type].join("|");
   return [date,type,String(row.sessionId||row.rowKey||""),String(row.teacher||"")].join("|");
 }
@@ -323,7 +323,7 @@ async function teacherOperationsForSchool(tenant,startDate,endDate,globalEvents=
         durationMinutes,teachingHours:hoursTextNumber(durationMinutes),attendance,
         teacherEmail:teacher.teacherEmail,teacherName:teacher.teacherName,teacherSource:teacher.teacherSource,
         recordedByEmail:teacher.recorderEmail,recordedBy:teacher.recorderName,recordedByRole:teacher.recorderRole,
-        teacherCandidates:teacher.candidates.map(x=>x.name),feedbackCount:0,feedbackAverage:null
+        teacherCandidates:teacher.candidates.map(x=>x.name),feedbackCount:0,feedbackAverage:null,startTime:String(sample.startTime||""),endTime:String(sample.endTime||"")
       });
     }
   }

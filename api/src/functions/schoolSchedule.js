@@ -89,25 +89,103 @@ export async function resolveSchoolCourses(schoolId,date,student=null,options={}
   }
   return result;
 }
+const targetsGroup=(course,groupName)=>{
+  const group=normGroup(groupName),targets=String(course.groupName||"").split(",").map(normGroup);
+  return !group||!course.groupName||targets.includes("ALL")||targets.includes(group);
+};
+export function ensembleSessionsForGroup(courses,groupName){
+  return courses.filter(course=>course.courseType==="ensemble"&&targetsGroup(course,groupName))
+    .sort((a,b)=>a.startTime.localeCompare(b.startTime)||a.scheduleId.localeCompare(b.scheduleId));
+}
+export function ensembleRecordMatchesCourse(row,course,courses,groupName=row.groupName){
+  if(row.sessionId)return row.sessionId===course.scheduleId;
+  if(row.startTime)return row.startTime===course.startTime&&row.endTime===course.endTime;
+  return ensembleSessionsForGroup(courses,groupName)[0]?.scheduleId===course.scheduleId;
+}
 export async function enforceScheduledCourse(schoolId,date,courseType,groupName=""){
   await ensureTenantTables();
   const state=await getScheduleState(schoolId);
   if(state.status!=="active")return {enforced:false,allowed:true,state};
   const courses=await resolveSchoolCourses(schoolId,date,null,{includeDraft:true});
-  const group=normGroup(groupName);
-  const candidates=courses.filter(x=>{
-    if(String(x.courseType||"")!==String(courseType||""))return false;
-    const target=normGroup(x.groupName);
-    if(!group||!target||target==="ALL")return true;
-    return target.split(",").map(normGroup).includes(group);
-  });
+  const candidates=courses.filter(x=>x.courseType===courseType&&targetsGroup(x,groupName));
   if(!candidates.length)return {enforced:true,allowed:false,state,reason:"此日期不是已啟用課表的上課日"};
   const available=candidates.find(x=>!["cancelled","rescheduled"].includes(String(x.effectiveStatus||"active")));
-  if(available)return {enforced:true,allowed:true,state,course:available};
+  if(available)return {enforced:true,allowed:true,state,course:available,courses:candidates};
   const cancelled=candidates.find(x=>String(x.effectiveStatus||"")==="cancelled");
   if(cancelled)return {enforced:true,allowed:false,state,reason:cancelled.exception?.reason?("本課程已停課："+cancelled.exception.reason):"本課程已停課"};
   return {enforced:true,allowed:false,state,reason:"本課程已改期，原日期不可點名"};
 }
+async function convertSectionsToEnsemble({body,schoolId,sid,now,actor}){
+  const {fromDate,throughDate}=body;
+  const ids=Array.isArray(body.scheduleIds)?[...new Set(body.scheduleIds)]:[];
+  if(!body.templateId||!ids.length||ids.length>50||!validDate(fromDate)||!validDate(throughDate)||fromDate>throughDate){
+    return json({error:"請選擇分部課、合奏課及有效的改課起訖日期"},400);
+  }
+  const client=table("tenantSchedule");
+  const read=id=>client.getEntity(sid,String(id)).catch(error=>{
+    if(error.statusCode===404)return null;
+    throw error;
+  });
+  const [templateRow,...sourceRows]=await Promise.all([read(body.templateId),...ids.map(read)]);
+  if(!templateRow||sourceRows.some(row=>!row))return json({error:"找不到指定課程，請重新讀取課表"},404);
+  const template=scheduleView(templateRow),sections=sourceRows.map(scheduleView);
+  if(template.courseType!=="ensemble"||template.status!=="active"||sections.some(course=>
+    course.courseType!=="section"||course.recurrence!=="weekly"||course.status!=="active"||
+    course.startDate&&course.startDate>=fromDate||!targetsGroup(template,course.groupName))){
+    return json({error:"請選擇有效的每週分部課及適用團別的合奏課"},409);
+  }
+
+  const previousDay=new Date(Date.parse(fromDate+"T00:00:00Z")-86400000).toISOString().slice(0,10);
+  const replacements=sections.map(section=>{
+    const course={courseType:"ensemble",courseName:template.courseName,groupName:template.groupName,section:"",
+      recurrence:"weekly",weekday:section.weekday,startDate:fromDate,endDate:throughDate,sessionDate:"",
+      startTime:section.startTime,endTime:section.endTime,location:template.location,status:"active",note:""};
+    return {...course,partitionKey:sid,rowKey:scheduleKey(course),schoolId:sid,updatedAt:now,updatedBy:actor};
+  });
+  const schedules=await listSchedules(schoolId);
+  const createdByKey=new Map(schedules.map(course=>[course.scheduleId,course]));
+  if(sections.every(course=>course.endDate===previousDay)&&replacements.every(row=>{
+    const existing=createdByKey.get(row.rowKey);
+    return existing?.status==="active"&&existing.courseName===row.courseName&&existing.location===row.location;
+  }))return json({ok:true,count:replacements.length,items:replacements.map(scheduleView)});
+  if(new Set(replacements.map(row=>row.rowKey)).size!==replacements.length||
+    sections.some(course=>course.endDate!==throughDate)){
+    return json({error:"所選課程的原定結束日須與改課迄日一致，且時段不能重複"},409);
+  }
+
+  const changes=await listExceptions(schoolId);
+  if(changes.some(change=>ids.includes(change.scheduleId)&&change.sessionDate>=fromDate&&change.sessionDate<=throughDate&&
+    ["cancelled","rescheduled"].includes(change.status))){
+    return json({error:"所選區間已有分部課停課或改期紀錄，請先核對這些日期"},409);
+  }
+  const groups=template.groupName.split(",").map(normGroup);
+  const otherCourses=schedules.filter(course=>course.status==="active"&&!ids.includes(course.scheduleId)&&
+    (groups.includes("ALL")||groups.some(group=>targetsGroup(course,group))));
+  const timingConflicts=replacements.some(row=>otherCourses.some(course=>{
+    if(row.startTime>=course.endTime||row.endTime<=course.startTime)return false;
+    if(course.recurrence==="date")return scheduledOn(row,course.sessionDate);
+    if(row.weekday!==course.weekday)return false;
+    const start=[row.startDate,course.startDate].sort().at(-1);
+    const end=[row.endDate,course.endDate||row.endDate].sort()[0];
+    if(start>end)return false;
+    const day=new Date(start+"T00:00:00Z").getUTCDay();
+    const first=new Date(Date.parse(start+"T00:00:00Z")+((row.weekday-day+7)%7)*86400000).toISOString().slice(0,10);
+    return first<=end;
+  }));
+  if(timingConflicts)return json({error:"改課時段和其他固定課程重疊，請先核對課表"},409);
+
+  const ops=sourceRows.map(row=>["update",{partitionKey:sid,rowKey:row.rowKey,endDate:previousDay,updatedAt:now,updatedBy:actor},"Merge",{etag:row.etag}]);
+  try{
+    await client.submitTransaction([...ops,...replacements.map(row=>["create",row])]);
+  }catch(error){
+    if([404,409,412].includes(error.statusCode))return json({error:"課表已變更，請重新讀取後再確認"},409);
+    throw error;
+  }
+  await auditSaved(schoolId,actor,"schedule_import",{mode:"分部課調整為合奏課",count:replacements.length,
+    fromDate,throughDate,scheduleIds:ids,replacementIds:replacements.map(row=>row.rowKey)});
+  return json({ok:true,count:replacements.length,items:replacements.map(scheduleView)});
+}
+
 app.http("schoolSchedule",{methods:["GET","POST","PATCH"],authLevel:"anonymous",route:"school-schedule",handler:async(request)=>{
   const context=await getTenantContext(request);if(context.error)return context.error;const {access:a,schoolId}=context;
   await ensureTenantTables();
@@ -176,6 +254,7 @@ app.http("schoolSchedule",{methods:["GET","POST","PATCH"],authLevel:"anonymous",
     const scheduleState=await saveScheduleState(schoolId,"draft",a.email);
     return json({ok:true,scheduleState});
   }
+  if(body.action==="convertSectionsToEnsemble")return convertSectionsToEnsemble({body,schoolId,sid,now,actor:a.email});
   if(body.action==="setEndDate"){
     const scheduleId=String(body.scheduleId||""),endDate=String(body.endDate||"");
     if(!scheduleId||!validDate(endDate))return json({error:"請選擇課程及有效的結束日期"},400);
