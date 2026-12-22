@@ -15,7 +15,7 @@
   const readScope=()=>typeof apiReadScope==="function"?apiReadScope():scopeKey();
   const selectionKey=()=>{
     const a=state.adminAttendanceAssist;
-    return JSON.stringify([a.type,a.date,a.type==="comprehensive"?"":a.groupName,a.type==="section"?a.section:""]);
+    return JSON.stringify([a.type,a.date,a.type==="comprehensive"?"":a.groupName,a.type==="section"?a.section:"",a.type==="ensemble"?a.sessionId||"":""]);
   };
   let assistScope=scopeKey(),verifiedMaster=null,loadedSelection="",loadSequence=0,draftStatuses=null;
   let masterAttempted=false,masterLoading=false,masterError="",masterSequence=0;
@@ -24,7 +24,7 @@
     if(scope!==assistScope){
       assistScope=scope;verifiedMaster=null;loadedSelection="";draftStatuses=null;loadSequence++;
       masterAttempted=false;masterLoading=false;masterError="";masterSequence++;
-      Object.assign(state.adminAttendanceAssist,{data:null,loading:false,saving:false,error:""});
+      Object.assign(state.adminAttendanceAssist,{data:null,loading:false,saving:false,error:"",sessionId:"",sessions:[]});
     }
     return scope;
   }
@@ -66,7 +66,7 @@
   function endpoint(){
     const a=state.adminAttendanceAssist,d=encodeURIComponent(a.date||"");
     if(a.type==="comprehensive")return "/api/comprehensive-attendance?sessionDate="+d;
-    if(a.type==="ensemble")return "/api/ensemble-attendance?sessionDate="+d+"&groupName="+encodeURIComponent(a.groupName||"");
+    if(a.type==="ensemble")return "/api/ensemble-attendance?sessionDate="+d+"&groupName="+encodeURIComponent(a.groupName||"")+(a.sessionId?"&sessionId="+encodeURIComponent(a.sessionId):"");
     return "/api/section-attendance?sessionDate="+d+"&groupName="+encodeURIComponent(a.groupName||"")+"&section="+encodeURIComponent(a.section||"");
   }
   function postUrl(){
@@ -102,11 +102,13 @@
   };
 
   window.adminAssistChange=function(field,value){
-    if(!["type","date","groupName","section"].includes(field)||state.me?.role!=="admin"||state.adminAttendanceAssist.saving)return;
+    if(!["type","date","groupName","section","sessionId"].includes(field)||state.me?.role!=="admin"||state.adminAttendanceAssist.saving)return;
     syncScope();loadSequence++;loadedSelection="";draftStatuses=null;
     const a=state.adminAttendanceAssist;
     a[field]=String(value||"");a.data=null;a.error="";a.loading=false;
+    if(field!=="sessionId"){a.sessionId="";a.sessions=[]}
     normalizeSelection();mount();
+    if(field==="sessionId")void window.adminAssistLoad();
   };
   window.adminAssistLoad=async function(){
     if(state.me?.role!=="admin")return;
@@ -128,6 +130,9 @@
       const data=await api(endpoint(),{cache:"no-store"});
       if(!current())return;
       if(!data||typeof data!=="object")throw new Error("點名紀錄格式不完整，請重新載入");
+      if(a.type==="ensemble"){
+        a.sessions=data.sessions||[];a.sessionId=data.sessionId||"";selected=selectionKey();
+      }
       a.data=data;loadedSelection=selected;
     }catch(e){
       if(!current())return;
@@ -142,7 +147,7 @@
   window.adminAssistSave=async function(){
     if(state.me?.role!=="admin")return;
     const scope=syncScope(),selected=selectionKey();
-    if(state.adminAttendanceAssist.loading||state.adminAttendanceAssist.saving||!loadedData()){
+    if(state.adminAttendanceAssist.loading||state.adminAttendanceAssist.saving||!loadedData()||loadedData().requiresSessionSelection){
       toast("請先載入目前課程的學生名單，再儲存點名");return;
     }
     const a=state.adminAttendanceAssist,list=roster();
@@ -155,7 +160,9 @@
     const body={sessionDate:a.date,items};
     if(a.type!=="comprehensive")body.groupName=a.groupName;
     if(a.type==="section")body.section=a.section;
-    const label=[a.date,typeText[a.type],a.groupName?String(a.groupName)+"團":"",a.type==="section"?a.section:""].filter(Boolean).join("｜");
+    if(a.type==="ensemble"&&a.sessionId)body.sessionId=a.sessionId;
+    const slot=a.sessions?.find(x=>x.sessionId===a.sessionId);
+    const label=[a.date,typeText[a.type],a.groupName?String(a.groupName)+"團":"",a.type==="section"?a.section:"",slot?`${slot.startTime}–${slot.endTime}`:""].filter(Boolean).join("｜");
     if(!confirm("確定由目前管理員帳號協助完成點名？\n\n"+label+"\n\n儲存後會直接同步到授課老師的點名畫面。"))return;
     const current=()=>state.me?.role==="admin"&&scopeKey()===scope&&selectionKey()===selected;
     draftStatuses=new Map(items.map(item=>[String(item.studentId),item.status]));
@@ -199,7 +206,12 @@
         ? `<div class="notice" role="status">${esc(masterError||(verifiedMaster===null?"學生名單尚未載入。":"目前沒有在團學生，請確認學生名單。"))}<button type="button" class="secondary" onclick="adminAssistReloadRoster()" ${a.loading||a.saving?"disabled":""}>重新讀取學生名單</button></div>`
         : "";
     const mergeNotice=data?.merges?.length?`<div class="notice" style="margin-top:10px">🎼 今日併班：${data.merges.map(x=>esc(x.sourceSection)).join("、")} 併入 ${esc(a.section)}。本名單包含兩個分部，工時按一堂認列。</div>`:"";
-    const listHtml=data&&list.length
+    const slots=a.type==="ensemble"?a.sessions||[]:[];
+    const selectedSlot=slots.find(x=>x.sessionId===a.sessionId);
+    const timeControl=slots.length>1?`<label for="adminAssistSession">上課時段</label><select id="adminAssistSession" onchange="adminAssistChange('sessionId',this.value)" ${a.saving||a.loading?"disabled":""}>
+      <option value="">請選擇上課時段</option>${slots.map(x=>`<option value="${esc(x.sessionId)}" ${x.sessionId===a.sessionId?"selected":""}>${esc(x.startTime)}–${esc(x.endTime)}</option>`).join("")}</select>`:
+      selectedSlot?`<div class="notice">上課時段 ${esc(selectedSlot.startTime)}–${esc(selectedSlot.endTime)}</div>`:"";
+    const listHtml=data&&!data.requiresSessionSelection&&list.length
       ? `<div style="margin-top:12px"><b>${esc(typeText[a.type])}學生｜${list.length} 人</b>
           ${list.map(s=>`<div class="item"><div><b>${esc(s.name)}</b><small>${esc(s.groupName||"")}團｜${esc(s.section||"待確認")}｜${esc(s.instrument||"")}</small></div>
           <select id="admAtt_${esc(s.studentId)}" class="status-select" ${a.saving?"disabled":""}>
@@ -207,7 +219,7 @@
           </select></div>`).join("")}
           <button class="primary" onclick="adminAssistSave()" ${a.saving?"disabled":""}>${a.saving?"⏳ 正在儲存":"✅ 儲存並完成一般課程點名"}</button>
         </div>`
-      : data?'<div class="notice" style="margin-top:10px">目前條件沒有學生資料。</div>':"";
+      : data?.requiresSessionSelection?'<div class="notice">請選擇要點名的上課時段。</div>':data?'<div class="notice" style="margin-top:10px">目前條件沒有學生資料。</div>':"";
 
     return `<div class="card aw-attendance-assist-card" id="adminAttendanceAssist">
       <span class="aw-attendance-kicker">一般課程</span><h2>📋 幹部代點名</h2>
@@ -224,7 +236,7 @@
       ${a.type!=="comprehensive"?`<label>團別</label><select onchange="adminAssistChange('groupName',this.value)" ${a.saving||optionsLoading||!groups.length?"disabled":""}>${groups.length?groups.map(g=>`<option value="${esc(g)}" ${String(a.groupName)===String(g)?"selected":""}>${esc(g)}團</option>`).join(""):emptyOption}</select>`:""}
       ${a.type==="section"?`<label>分部</label><select onchange="adminAssistChange('section',this.value)" ${a.saving||optionsLoading||!sections.length?"disabled":""}>${sections.length?sections.map(s=>`<option value="${esc(s)}" ${String(a.section)===String(s)?"selected":""}>${esc(s)}</option>`).join(""):emptyOption}</select>`:""}
       <button class="secondary" style="width:100%;margin-top:10px" onclick="adminAssistLoad()" ${a.loading||a.saving||optionsLoading||verifiedMaster===null||!list.length?"disabled":""}>${a.loading?"⏳ 正在載入":"載入學生名單，開始點名"}</button>
-      ${sectionStatus}${recorded}${mergeNotice}${error}${listHtml}
+      ${timeControl}${sectionStatus}${recorded}${mergeNotice}${error}${listHtml}
     </div>`;
   }
 
