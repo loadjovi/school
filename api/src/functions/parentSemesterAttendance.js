@@ -74,11 +74,12 @@ async function recordsForAliases(key,aliases,start,end,schoolId){
       studentId:activityStudentId(row),eventDate:String(row.eventDate||""),classType:classTypeFor(key,row),
       groupName:String(row.groupName||""),section:String(row.section||""),status:String(row.status||""),minutes:Number(row.minutes||0),
       teacher:String(row.teacher||""),createdAt:String(row.createdAt||""),rowKey:String(row.rowKey||""),sessionId:String(row.sessionId||""),
+      startTime:String(row.startTime||""),endTime:String(row.endTime||""),
       studentPerformanceRating:Number(row.studentPerformanceRating||0),parentConfirmation:String(row.parentConfirmation||"")
     };
     const dedupe=key==="privateLesson"
       ?[r.eventDate,r.classType,r.sessionId||r.rowKey].join("|")
-      :[r.eventDate,r.classType,r.groupName,r.section].join("|");
+      :[r.eventDate,r.classType,r.groupName,r.section,key==="ensemble"?r.sessionId:""].join("|");
     const old=latest.get(dedupe),stamp=`${r.createdAt}|${r.rowKey}`,oldStamp=old?`${old.createdAt}|${old.rowKey}`:"";
     if(!old||stamp>=oldStamp)latest.set(dedupe,r);
   }
