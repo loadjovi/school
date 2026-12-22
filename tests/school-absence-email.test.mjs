@@ -85,7 +85,7 @@ test("no recipients is recorded and does not invent a successful notification",a
 test("three teaching attendance routes dispatch after writes, never before the saved record",()=>{
  for(const source of attendance){
   assert.match(source,/dispatchSchoolAbsenceEmails\(\{schoolId,date:sessionDate,items:newAbsences/);
-  assert.match(source,/!oldRows\.some\(x=>x\.status==="absent"\)/);
+  assert.match(source,/!oldRows\.some\((?:x|row)=>(?:x|row)\.status==="absent"\)/);
   assert.match(source,/catch\(error\)\{console\.error\("school absence mail audit failed"/);
  }
 });
